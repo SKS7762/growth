@@ -48,7 +48,7 @@ const THEMES = [
 const KEY = 'personal-growth-v1';
 const DEF = () => ({
   v: 1,
-  settings: { theme: 'midnight', name: '', goal: 6, lastBackup: null, targets: {} },
+  settings: { theme: 'midnight', name: '', goal: 6, lastBackup: null, targets: {}, dob: '', onboarded: false },
   journal: {}, events: [], logs: [], tasks: [], timer: null, notified: {},
   activities: [
     ['Maths lectures', 'study'], ['Chemistry module', 'study'], ['Gym', 'body'], ['Running', 'body'],
@@ -115,7 +115,8 @@ function toast(msg) {
 function sheet(html) {
   closeSheet(true);
   const w = document.createElement('div'); w.className = 'sheet-wrap'; w.id = 'sheet';
-  w.innerHTML = `<div class="sheet"><div class="grab"></div>${html}</div>`;
+  w.innerHTML = `<div class="sheet"><div class="sh"><div class="grab"></div><button class="x" data-a="closeSheet" aria-label="Close">✕</button></div><div class="sb">${html}</div></div>`;
+  document.body.classList.add('lock');
   w.addEventListener('click', e => { if (e.target === w) closeSheet(); });
   document.body.appendChild(w);
   requestAnimationFrame(() => requestAnimationFrame(() => w.classList.add('open')));
@@ -123,7 +124,7 @@ function sheet(html) {
 }
 function closeSheet(instant) {
   const w = $('#sheet'); if (!w) return;
-  w.id = ''; w.classList.remove('open');
+  w.id = ''; w.classList.remove('open'); document.body.classList.remove('lock');
   setTimeout(() => w.remove(), instant ? 0 : 350);
 }
 
@@ -173,6 +174,7 @@ function targetsCard() {
 /* ============================================================
    VIEWS
    ============================================================ */
+const isBirthday = () => { const b = S.settings.dob; return !!b && b.slice(5) === today().slice(5); };
 function vToday() {
   const d = today(), tot = minsOn(d), goal = Math.max(1, S.settings.goal) * 60;
   const h = new Date().getHours();
@@ -182,7 +184,7 @@ function vToday() {
   const evs = eventsOn(d), up = upcoming(d, 3), je = S.journal[d];
   const st = streak();
   const open = tasks.filter(t => !t.done).slice(0, 5);
-  return head(`${hello}${S.settings.name ? ', ' + esc(S.settings.name) : ''}`, fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })) +
+  return head(`${hello}${S.settings.name ? ', ' + esc(S.settings.name) : ''}`, (isBirthday() ? '🎂 Happy birthday! · ' : '') + fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })) +
     `<div class="card hero"><div class="row" style="gap:18px">${ring(tot / goal, 112, 11, hrs(tot), `of ${S.settings.goal}h goal`)}
       <div class="grow"><div style="font-weight:800;font-size:19px">${tot >= goal ? 'Goal crushed 🔥' : tot > 0 ? 'Momentum building' : 'A blank, perfect day'}</div>
       <div class="small mute" style="margin-top:4px">${st ? `🔥 ${st}-day streak` : 'Log something to start a streak'}</div>
@@ -316,6 +318,7 @@ function vInsights() {
       <div style="margin-top:8px"><div class="big" style="font-size:26px">${tk.length ? Math.round(tdone / tk.length * 100) + '%' : '—'}</div><div class="small mute">tasks completed</div></div>
       <div style="margin-top:8px"><div class="big" style="font-size:26px">${mv.length ? MOODS[Math.round(mv.reduce((x, y) => x + y, 0) / mv.length)] : '—'}</div><div class="small mute">average mood</div></div></div>
       ${mv.length > 1 ? `<hr>${moodLine(moods)}` : ''}</div>
+    ${S.settings.dob ? `<div class="card"><h3>🌍 Life so far</h3><div class="grid2"><div><div class="big" style="font-size:26px">${Math.floor((Date.now() - parse(S.settings.dob)) / 864e5).toLocaleString()}</div><div class="small mute">days lived</div></div><div><div class="big" style="font-size:26px">${Math.floor((Date.now() - parse(S.settings.dob)) / 6048e5).toLocaleString()}</div><div class="small mute">weeks lived</div></div></div></div>` : ''}
     <div class="card"><h3>🧭 Coach notes</h3>${coach(m, tot, per, n, tk, tdone, jn)}</div>`;
 }
 function barChart(days, goal) {
@@ -444,6 +447,7 @@ function settingsSheet() {
   const s = S.settings;
   sheet(`<h2>Settings</h2>
     <label class="f"><span>Your name</span><input type="text" id="set-name" value="${esc(s.name)}" placeholder="What should I call you?"></label>
+    <label class="f"><span>Date of birth</span><input type="date" id="set-dob" max="${today()}" value="${esc(s.dob || '')}"></label>
     <label class="f"><span>Daily focus goal (hours)</span><input type="number" id="set-goal" min="1" max="16" step="0.5" inputmode="decimal" value="${s.goal}"></label>
     <label class="f"><span>Weekly targets per layer (hours, blank = none)</span></label>
     <div class="grid2" style="margin-bottom:12px">${Object.keys(LAYERS).map(k => `<label class="row" style="gap:8px"><span style="width:76px;font-size:14px">${L(k).i} ${L(k).n}</span><input type="number" min="0" max="100" step="0.5" inputmode="decimal" data-tg="${k}" value="${(s.targets || {})[k] || ''}" placeholder="0"></label>`).join('')}</div>
@@ -453,6 +457,7 @@ function settingsSheet() {
     <div class="grid2"><button class="btn ghost" data-a="export">⬇ Export backup</button><button class="btn ghost" data-a="import">⬆ Import backup</button></div>
     <input type="file" id="imp" accept="application/json,.json" hidden>
     <button class="btn danger block" data-a="wipe" style="margin-top:12px">Erase everything</button>
+    <button class="btn ghost block" data-a="tour" style="margin-top:12px">▶ Replay intro tour</button>
     <div class="small mute" style="text-align:center;margin-top:16px">Personal Growth · v1.0</div>`);
 }
 
@@ -513,7 +518,8 @@ function checkReminders() {
    ============================================================ */
 const A = {
   go: t => go(t.dataset.t),
-  settings: () => settingsSheet(),
+  tour: () => { closeSheet(true); startOnboarding(true); },
+  settings: () => settingsSheet(), closeSheet: () => closeSheet(),
   quick: t => { const a = S.activities.find(x => x.name === t.dataset.n); if (a) startTimer(a.name, a.layer); },
   startForm, stop: () => stopTimer(), discard: () => { if (confirm('Discard this running timer without saving?')) { S.timer = null; save(); render({ still: true }); } },
   logForm: t => logForm(t.dataset.id),
@@ -591,6 +597,7 @@ document.addEventListener('input', e => {
     if (t.dataset.j === 'text') { const w = t.value.trim(); $('#wc').textContent = (w ? w.split(/\s+/).length : 0) + ' words'; }
   } else if (t.id === 'jq') { ui.jq = t.value; $('#jlist').innerHTML = jList(); }
   else if (t.dataset.tg) { S.settings.targets = S.settings.targets || {}; S.settings.targets[t.dataset.tg] = +t.value || 0; saveSoon(); }
+  else if (t.id === 'set-dob') { if (t.value && t.value <= today()) { S.settings.dob = t.value; saveSoon(); } }
   else if (t.id === 'set-name') { S.settings.name = t.value; saveSoon(); }
   else if (t.id === 'set-goal') { S.settings.goal = Math.max(1, +t.value || 6); saveSoon(); }
   else if (t.name === 'activity' && t.closest('#sheet')) { // auto-pick layer for known activity
@@ -639,4 +646,13 @@ applyTheme(S.settings.theme);
 render();
 checkReminders();
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => { });
-if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => { });
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  const had = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js').catch(() => { });
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!had) return; // first install, nothing to refresh
+    const typing = document.activeElement && document.activeElement.matches('input,textarea');
+    if (typing || $('#sheet') || $('#onb')) { toast('✨ Update ready — reopen the app'); return; }
+    location.reload();
+  });
+}
