@@ -80,18 +80,36 @@ function startOnboarding(replay) {
     const maxD = today();
     w.innerHTML = `<div class="onb-in onb-slide">
       <div class="stage" style="height:270px"><div class="tilt" style="--rx:0deg;--ry:0deg"><div class="stack">${Object.keys(LAYERS).map((k, i) => `<div class="slab" style="--c:${LAYERS[k].c};--i:${i}"></div>`).join('')}</div></div></div>
-      <div><h1>Welcome to <span>Growth</span></h1><p style="margin-top:8px">Seven layers of your life — body, mind, study, work and more — in one private place on your phone.</p></div>
+      <div><h1>Hey you. Let’s get your life <span>sorted</span>.</h1><p style="margin-top:8px">Seven layers of you — body, mind, study, work and more — tracked in one private place. No account. No cloud. No judgment (okay, a little).</p></div>
       <form id="onb-f" style="margin-top:auto">
-        <label class="f"><span>What should I call you?</span><input type="text" name="name" placeholder="Your name" required autocomplete="given-name" autocapitalize="words" value="${esc(S.settings.name || '')}"></label>
-        <label class="f"><span>Date of birth</span><input type="date" name="dob" required max="${maxD}" min="1900-01-01" value="${esc(S.settings.dob || '')}"></label>
-        <button class="btn block" type="submit">Continue →</button>
-        <div class="small mute" style="text-align:center;margin-top:10px">Stays on this device. Nothing is uploaded.</div>
+        <label class="f"><span>What do we call you?</span><input type="text" name="name" placeholder="Your name" required autocomplete="given-name" autocapitalize="words" value="${esc(S.settings.name || '')}"></label>
+        <label class="f"><span>Birthday (for cake and life math)</span><input type="date" name="dob" required max="${maxD}" min="1900-01-01" value="${esc(S.settings.dob || '')}"></label>
+        <button class="btn block" type="submit">Let’s go →</button>
+        <div class="small mute" style="text-align:center;margin-top:10px">Stays on this phone. We couldn’t snoop even if we wanted to.</div>
       </form></div>`;
     $('#onb-f', w).addEventListener('submit', e => {
       e.preventDefault(); const d = new FormData(e.target), name = d.get('name').trim(), dob = d.get('dob');
-      if (!name) return toast('Please enter your name');
-      if (!dob || dob > today() || dob < '1900-01-01') return toast('Please enter a valid date of birth');
-      S.settings.name = name; S.settings.dob = dob; save(); tour(0);
+      if (!name) return toast('We need something to call you. “Hey you” gets old.');
+      if (!dob || dob > today() || dob < '1900-01-01') return toast('That birthday doesn’t compute. Time travel is not supported.');
+      S.settings.name = name; S.settings.dob = dob; save(); acts();
+    });
+  }
+
+  /* ---- step 1b: your own activities ---- */
+  function acts() {
+    stop();
+    const list = () => S.activities.length ? S.activities.map(a => `<span class="tag" style="--c:${L(a.layer).c}">${L(a.layer).i} ${esc(a.name)}</span>`).join('') : '<span class="small mute">Nothing yet. Totally fine.</span>';
+    w.innerHTML = `<div class="onb-in onb-slide"><div class="onb-top"><span class="small mute">Step 2 of 3</span><button class="link" data-o="cont">Skip</button></div>
+      <div><h2 style="font-size:30px;line-height:1.1">What do you actually do all day?</h2><p>List the things you want to track. Your list, your rules. Add more anytime.</p></div>
+      <form id="onb-a"><label class="f"><span>Activity</span><input type="text" name="activity" placeholder="Organic chem, Pilates, Guitar, Doomscrolling…" autocomplete="off"></label>
+        ${layerPicker('study')}<button class="btn block" type="submit" style="margin-top:14px">＋ Add it</button></form>
+      <div class="chips" id="onb-list">${list()}</div>
+      <div><div class="small mute" style="margin-bottom:8px">Blank mind? Borrow a generic one:</div><div class="chips">${IDEAS.map(([n, l]) => `<button class="chip dash" data-o="idea" data-n="${esc(n)}" data-l="${l}">${L(l).i} ${n}</button>`).join('')}</div></div>
+      <button class="btn block" data-o="cont" style="margin-top:auto">Show me around →</button></div>`;
+    $('#onb-a', w).addEventListener('submit', e => {
+      e.preventDefault(); const d = new FormData(e.target), n = (d.get('activity') || '').trim();
+      if (!n) return toast('Type an activity first. Any activity.');
+      ensureActivity(n, d.get('layer')); save(); e.target.reset(); $('#onb-list', w).innerHTML = list(); toast(`Added “${n}”.`);
     });
   }
 
@@ -100,32 +118,32 @@ function startOnboarding(replay) {
   const task = (t, d, done) => `<div class="m-r pop" style="--d:${d}s"><span class="m-ck ${done ? 'tk' : ''}" style="--d:${d + .6}s">✓</span><span>${t}</span></div>`;
   const bar = (n, c, wd, d, v) => `<div class="m-row" style="margin:5px 0"><span style="width:52px">${n}</span><div class="m-bar" style="--c:${c};--w:${wd}%;--d:${d}s"><i></i></div><span class="m-s" style="width:30px;text-align:right">${v}</span></div>`;
   const SL = [
-    { t: 'Your day at a glance', d: 'The Today tab shows your focus ring, streak, tasks and what is coming up — the whole picture in one look.',
+    { t: 'Your day, at a glance', d: 'One screen: focus ring, streak, tasks, what’s next. Like a dashboard, but you’re the car.',
       ui: () => `<div class="m-card hero z1 pop" style="--d:.1s"><div class="m-row">${ring}<div><b style="font-size:20px">4.8h</b><div class="m-s">Momentum building</div><div class="m-s">🔥 7-day streak</div></div></div></div>
-        <div class="m-card z2 pop" style="--d:.5s"><div class="m-t">To-do today</div>${task('Finish chemistry module', .9, true)}${task('Gym session', 1.2, true)}${task('Revise integrals', 1.5, false)}</div>
-        <div class="m-card z1 pop" style="--d:1.9s"><div class="m-row"><b>10:00 AM</b><span>Chemistry exam</span><span style="margin-left:auto">🔔</span></div></div>` },
-    { t: 'Track every hour', d: 'Tap an activity and the timer runs. Maths lectures, Chemistry module, Gym — each one lands in a layer of your life automatically.',
-      ui: () => `<div class="m-card hero z1 pop" style="--d:.1s"><div class="m-s">▶ Tracking now</div><b>📚 Maths lectures</b><div class="m-clock" data-tick="2537">00:42:17</div></div>
+        <div class="m-card z2 pop" style="--d:.5s"><div class="m-t">To-do today</div>${task('Finish the chapter', .9, true)}${task('Gym session', 1.2, true)}${task('Revise the scary bits', 1.5, false)}</div>
+        <div class="m-card z1 pop" style="--d:1.9s"><div class="m-row"><b>10:00 AM</b><span>Big exam</span><span style="margin-left:auto">🔔</span></div></div>` },
+    { t: 'Receipts for your time', d: 'Tap an activity, the clock runs. Every hour lands in a layer of your life automatically. Surprisingly satisfying.',
+      ui: () => `<div class="m-card hero z1 pop" style="--d:.1s"><div class="m-s">▶ Tracking now</div><b>📚 Calculus lecture</b><div class="m-clock" data-tick="2537">00:42:17</div></div>
         <div class="m-card z2 pop" style="--d:.5s"><div class="m-t">By layer</div>${bar('📚 Study', '#4dabf7', 90, .8, '2h')}${bar('💪 Body', '#ff6b6b', 55, 1, '1h')}${bar('🧠 Mind', '#b48cff', 22, 1.2, '20m')}${bar('💼 Work', '#ffb84d', 70, 1.4, '1h 30m')}</div>`,
       run: () => { const el = $('[data-tick]', w); let n = +el.dataset.tick; timers.push(setInterval(() => { n++; el.textContent = clockStr(n * 1000); }, 1000)); } },
-    { t: 'Write it down', d: 'A calm daily journal with mood, wins and gratitude. Private, searchable, and saved the moment you type.',
+    { t: 'Dear diary, it’s me again', d: 'Mood, wins, gratitude, free rant. Private, searchable, saved as you type. Therapy-adjacent, minus the invoice.',
       ui: () => `<div class="m-card z1 pop" style="--d:.1s"><div class="m-t">Mood</div><div class="m-mood"><span>😞</span><span>😕</span><span>😐</span><span class="on">🙂</span><span>😄</span></div></div>
         <div class="m-card z2 pop" style="--d:.5s;min-height:110px"><div class="m-t">Your day</div><div data-type="Aced the chemistry quiz, then a strong gym session. Feeling focused and proud. Tomorrow: integrals first." style="line-height:1.5"></div></div>
         <div class="m-card z1 pop" style="--d:.9s"><div class="m-t">🏆 Wins</div><span class="m-s">Stayed consistent 7 days</span></div>`,
       run: () => { const el = $('[data-type]', w), txt = el.dataset.type; let i = 0; timers.push(setTimeout(() => timers.push(setInterval(() => { el.textContent = txt.slice(0, ++i); if (i >= txt.length) clearInterval(timers[timers.length - 1]); }, 38)), 800)); } },
-    { t: 'Daily and weekly to-dos', d: 'Plan the day, set big goals for the week, tick them off. Unfinished tasks can be carried forward in one tap.',
+    { t: 'Tiny wins, big energy', d: 'Daily tasks, weekly goals, confetti when you finish. Unfinished stuff? Drag it forward. No shame.',
       ui: () => `<div class="m-card z1 pop" style="--d:.1s"><div class="m-row" style="justify-content:center;gap:6px"><span style="padding:5px 18px;border-radius:9px;background:var(--acc);color:var(--acc-t);font-weight:700">Daily</span><span style="padding:5px 18px" class="m-s">Weekly</span></div></div>
-        <div class="m-card z2 pop" style="--d:.4s"><div class="m-t">3 tasks · 66%</div><div class="m-bar" style="--c:var(--acc);--w:66;--d:1.5s;margin-bottom:6px"><i></i></div>${task('Maths problem set', .8, true)}${task('Read chapter 5', 1.1, true)}${task('Call the library', 1.4, false)}</div>`},
-    { t: 'Never miss a date', d: 'Add events with reminders and repeats. Send them to the iPhone Calendar for real lock-screen alerts.',
+        <div class="m-card z2 pop" style="--d:.4s"><div class="m-t">3 tasks · 66%</div><div class="m-bar" style="--c:var(--acc);--w:66;--d:1.5s;margin-bottom:6px"><i></i></div>${task('Problem set', .8, true)}${task('Read chapter 5', 1.1, true)}${task('Reply to that email', 1.4, false)}</div>`},
+    { t: 'Future you says thanks', d: 'Events, reminders, repeats. Send them to the iPhone Calendar for proper lock-screen nagging.',
       ui: () => { let g = ''; for (let i = 1; i <= 21; i++) g += `<b class="${i === 12 ? 'sel' : ''} ${[3, 7, 12, 15, 19].includes(i) ? 'dot' : ''}" style="--d:${.6 + i * .04}s">${i}</b>`; return `<div class="m-card z1 pop" style="--d:.1s"><div class="m-cal">${g}</div></div>
-        <div class="m-card z3 pop" style="--d:1.3s"><div class="m-row"><b>10:00 AM</b><div><div>Chemistry exam</div><div class="m-s">Hall B · repeats weekly</div></div><span style="margin-left:auto">🔔</span></div></div>`; } },
-    { t: 'See where life goes', d: 'Charts by day and by layer, streaks, mood trends and weekly layer targets — with coach notes that spot what is neglected.',
+        <div class="m-card z3 pop" style="--d:1.3s"><div class="m-row"><b>10:00 AM</b><div><div>Big exam</div><div class="m-s">Hall B · repeats weekly</div></div><span style="margin-left:auto">🔔</span></div></div>`; } },
+    { t: 'Your life, but with graphs', d: 'Charts, streaks, mood trends and weekly targets. Plus honest coach notes that gently roast what you’re neglecting.',
       ui: () => { const C = ['#4dabf7', '#ff6b6b', '#ffb84d', '#b48cff'], cols = [[30, 20, 10], [40, 30, 0], [20, 15, 25], [55, 20, 10], [35, 0, 30], [60, 25, 10], [45, 30, 15]];
         return `<div class="m-card z1 pop" style="--d:.1s"><div class="m-t">Hours per day</div><div class="m-cols">${cols.map((c, i) => `<div>${c.map((h, j) => h ? `<i style="--h:${h}%;--c:${C[j]};--d:${.4 + i * .12}s"></i>` : '').join('')}</div>`).join('')}</div></div>
         <div class="m-card z2 pop" style="--d:1.4s"><div class="m-t">Weekly targets</div>${bar('📚 Study', '#4dabf7', 80, 1.7, '12/15h')}${bar('💪 Body', '#ff6b6b', 45, 1.9, '2/4h')}</div>`; } },
-    { t: 'Make it yours', d: 'Seven hand-built themes: Midnight, Aurora, Sunset, Paper, Forest, Neon and Mono. Switch any time from Settings.', theme: true,
+    { t: 'Pick your vibe', d: 'Seven themes: Midnight Oil, Aurora, Golden Hour, Paper Trail, Touch Grass, Cyber Gremlin and Void. Change anytime.', theme: true,
       ui: () => `<div class="m-card hero z1"><div class="m-row">${ring}<div><b style="font-size:20px">4.8h</b><div class="m-s">Momentum building</div></div></div></div>
-        <div class="m-card z2"><div class="m-t">To-do today</div>${task('Finish chemistry module', 0, true)}${task('Gym session', 0, true)}</div>
+        <div class="m-card z2"><div class="m-t">To-do today</div>${task('Finish the chapter', 0, true)}${task('Gym session', 0, true)}</div>
         <div class="sw7">${THEMES.map(t => `<i style="background:${t.sw[0]}"></i>`).join('')}</div>`,
       run: () => { const ph = $('.phone', w), sw = $$('.sw7 i', w); let i = 0; const go = () => { ph.dataset.theme = THEMES[i].id; sw.forEach((s, k) => s.classList.toggle('on', k === i)); i = (i + 1) % THEMES.length; }; go(); timers.push(setInterval(go, 1500)); } },
   ];
@@ -134,20 +152,22 @@ function startOnboarding(replay) {
   function tour(i) {
     stop(); idx = i; const s = SL[i], last = i === SL.length - 1;
     w.scrollTop = 0;
-    w.innerHTML = `<div class="onb-in onb-slide"><div class="onb-top"><span class="small mute">${i + 1} / ${SL.length}</span><button class="link" data-o="skip">${last ? '' : 'Skip tour'}</button></div>
+    w.innerHTML = `<div class="onb-in onb-slide"><div class="onb-top"><span class="small mute">Step 3 of 3 · ${i + 1}/${SL.length}</span><button class="link" data-o="skip">${last ? '' : 'Skip the tour'}</button></div>
       <div class="stage"><div class="tilt"><div class="phone">${s.ui()}</div></div></div>
       <div><h2>${s.t}</h2><p>${s.d}</p></div>
       <div class="dots" style="margin-top:auto">${SL.map((_, k) => `<i class="${k === i ? 'on' : ''}"></i>`).join('')}</div>
-      <div class="row" style="gap:10px">${i ? '<button class="btn ghost" data-o="back">Back</button>' : ''}<button class="btn grow" data-o="next">${last ? `Start using Growth, ${esc(S.settings.name.split(' ')[0])} →` : 'Next'}</button></div>
-      ${last ? '<div class="small mute" style="text-align:center">The demo you just saw was never saved — your app starts completely clean.</div>' : ''}</div>`;
+      <div class="row" style="gap:10px">${i ? '<button class="btn ghost" data-o="back">Back</button>' : ''}<button class="btn grow" data-o="next">${last ? `Let’s go, ${esc(S.settings.name.split(' ')[0])} →` : 'Next'}</button></div>
+      ${last ? '<div class="small mute" style="text-align:center">That demo was never saved. Your app starts spotless.</div>' : ''}</div>`;
     if (s.run) s.run();
   }
   w.addEventListener('click', e => {
     const b = e.target.closest('[data-o]'); if (!b) return;
     const o = b.dataset.o;
-    if (o === 'next') idx === SL.length - 1 ? close(replay ? 'Tour closed' : `Welcome, ${S.settings.name.split(' ')[0]}! 🚀`) : tour(idx + 1);
+    if (o === 'cont') return tour(0);
+    if (o === 'idea') { ensureActivity(b.dataset.n, b.dataset.l); save(); $('#onb-list', w).innerHTML = S.activities.map(a => `<span class="tag" style="--c:${L(a.layer).c}">${L(a.layer).i} ${esc(a.name)}</span>`).join(''); return toast(`Added “${b.dataset.n}”.`); }
+    if (o === 'next') idx === SL.length - 1 ? close(replay ? 'Tour closed' : `Welcome, ${S.settings.name.split(' ')[0]}. Try not to be too productive. 🚀`) : tour(idx + 1);
     else if (o === 'back') tour(idx - 1);
-    else if (o === 'skip') close(replay ? 'Tour closed' : `Welcome, ${S.settings.name.split(' ')[0]}! 🚀`);
+    else if (o === 'skip') close(replay ? 'Tour closed' : `Welcome, ${S.settings.name.split(' ')[0]}. Try not to be too productive. 🚀`);
   });
   let sx = 0;
   w.addEventListener('touchstart', e => { sx = e.touches[0].clientX; }, { passive: true });

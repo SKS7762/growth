@@ -1,6 +1,6 @@
 'use strict';
 /* ============================================================
-   Personal Growth — single-file app logic. No server, no accounts.
+   Growth — single-file app logic. No server, no accounts.
    All data lives in this device's localStorage.
    ============================================================ */
 
@@ -21,6 +21,9 @@ const dur = m => { m = Math.round(m); const h = Math.floor(m / 60), r = m % 60; 
 const hrs = m => (m / 60).toFixed(m >= 600 ? 0 : 1) + 'h';
 const clockStr = ms => { const t = Math.floor(ms / 1000); return `${pad(Math.floor(t / 3600))}:${pad(Math.floor(t % 3600 / 60))}:${pad(t % 60)}`; };
 const time12 = t => { if (!t) return ''; const [h, m] = t.split(':').map(Number); return `${h % 12 || 12}:${pad(m)} ${h < 12 ? 'AM' : 'PM'}`; };
+const dayNo = () => Math.floor(Date.now() / 864e5);
+const pick = (a, salt = 0) => a[(dayNo() + salt) % a.length];      // stable for the whole day
+const rnd = a => a[Math.floor(Math.random() * a.length)];            // different every time
 
 /* ---------- layers of life ---------- */
 const LAYERS = {
@@ -34,38 +37,43 @@ const LAYERS = {
 };
 const L = k => LAYERS[k] || { n: 'Other', i: '•', c: '#999' };
 const MOODS = ['😞', '😕', '😐', '🙂', '😄'];
+const MOOD_LINES = ['Rough one. Tomorrow is a free reset.', 'Meh. Valid. Meh is allowed.', 'Solid middle-child energy.', 'Pretty good, actually. Suspicious.', 'Main character day. Roll credits.'];
 const THEMES = [
-  { id: 'midnight', n: 'Midnight', d: 'Deep indigo focus', bg: '#0b1020', fg: '#eef1ff', sw: ['#7c8cff', '#b18cff', '#141b33'] },
-  { id: 'aurora',   n: 'Aurora',   d: 'Glassy northern lights', bg: 'linear-gradient(135deg,#06141a,#16385a)', fg: '#eafff9', sw: ['#4ff0c0', '#8a7bff', '#00b3ff'] },
-  { id: 'sunset',   n: 'Sunset',   d: 'Warm & rounded', bg: 'linear-gradient(135deg,#ffe6d2,#ffcfd9,#e6cdfd)', fg: '#4a2433', sw: ['#ff5e7a', '#ff9a4d', '#fff'] },
-  { id: 'paper',    n: 'Paper',    d: 'Ink on cream, serif', bg: '#f6f1e7', fg: '#2a2620', sw: ['#b5452b', '#2f6f6a', '#fffdf8'] },
-  { id: 'forest',   n: 'Forest',   d: 'Earthy deep green', bg: 'linear-gradient(135deg,#0d1a12,#1f3d2a)', fg: '#e8f3e4', sw: ['#9be37a', '#e0c36a', '#15271b'] },
-  { id: 'neon',     n: 'Neon',     d: 'Cyber terminal', bg: '#07040f', fg: '#f4eaff', sw: ['#00f5ff', '#ff2bd6', '#0f0a1e'] },
-  { id: 'mono',     n: 'Mono',     d: 'AMOLED black & white', bg: '#000', fg: '#fff', sw: ['#fff', '#bdbdbd', '#262626'] },
+  { id: 'midnight', n: 'Midnight Oil', d: 'Plum-black, amber glow', bg: 'linear-gradient(135deg,#15101f,#2a1a3a)', fg: '#fff3e8', sw: ['#ffb36b', '#ff6b9a', '#1f1830'] },
+  { id: 'aurora',   n: 'Aurora',       d: 'Glassy northern lights', bg: 'linear-gradient(135deg,#07161c,#1a3a66)', fg: '#ecfffa', sw: ['#52f2c4', '#8f7dff', '#00b3ff'] },
+  { id: 'sunset',   n: 'Golden Hour',  d: 'Peach, soft & round', bg: 'linear-gradient(135deg,#ffe9da,#ffc9b0,#ffb3c2)', fg: '#4a2517', sw: ['#e8553d', '#ff9a3d', '#fff'] },
+  { id: 'paper',    n: 'Paper Trail',  d: 'Ink on cream, serif', bg: '#f5efe3', fg: '#2b251b', sw: ['#a8402a', '#2f6b66', '#fffcf5'] },
+  { id: 'forest',   n: 'Touch Grass',  d: 'Moss green, lime pop', bg: 'linear-gradient(135deg,#0e1a12,#1f3d2a)', fg: '#eaf5e4', sw: ['#a6ea73', '#f0cd6a', '#17291d'] },
+  { id: 'neon',     n: 'Cyber Gremlin', d: 'Terminal neon', bg: '#07040f', fg: '#f6ecff', sw: ['#00f5ff', '#ff2bd6', '#0e0920'] },
+  { id: 'mono',     n: 'Void',         d: 'AMOLED black & white', bg: '#000', fg: '#fff', sw: ['#fff', '#b9b9b9', '#272727'] },
 ];
+/* optional starter ideas — only offered, never preloaded */
+const IDEAS = [['Workout', 'body'], ['Walk', 'body'], ['Study session', 'study'], ['Deep work', 'work'], ['Reading', 'mind'], ['Meditation', 'mind'], ['Side project', 'create'], ['Hanging out', 'social'], ['Nap', 'rest']];
 
 /* ---------- storage ---------- */
 const KEY = 'personal-growth-v1';
+const OLD_PRESETS = ['Maths lectures', 'Chemistry module', 'Gym', 'Running', 'Meditation', 'Reading', 'Deep work', 'Side project', 'Friends & family', 'Nap'];
 const DEF = () => ({
-  v: 1,
+  v: 2,
   settings: { theme: 'midnight', name: '', goal: 6, lastBackup: null, targets: {}, dob: '', onboarded: false },
-  journal: {}, events: [], logs: [], tasks: [], timer: null, notified: {},
-  activities: [
-    ['Maths lectures', 'study'], ['Chemistry module', 'study'], ['Gym', 'body'], ['Running', 'body'],
-    ['Meditation', 'mind'], ['Reading', 'mind'], ['Deep work', 'work'], ['Side project', 'create'],
-    ['Friends & family', 'social'], ['Nap', 'rest'],
-  ].map(([name, layer]) => ({ name, layer })),
+  journal: {}, events: [], logs: [], tasks: [], timer: null, notified: {}, activities: [],
 });
 let S = (() => {
   try {
     const r = JSON.parse(localStorage.getItem(KEY));
     if (!r) return DEF();
     const d = DEF();
-    return Object.assign(d, r, { settings: Object.assign(d.settings, r.settings) });
+    const s = Object.assign(d, r, { settings: Object.assign(d.settings, r.settings) });
+    if (!s.migrated2) { // one-time: drop the old preloaded activities you never used
+      const used = new Set(s.logs.map(l => l.activity));
+      s.activities = (s.activities || []).filter(a => !OLD_PRESETS.includes(a.name) || used.has(a.name));
+      s.migrated2 = true;
+    }
+    return s;
   } catch { return DEF(); }
 })();
 let saveT;
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { toast('⚠️ Storage full — export a backup'); } };
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { toast('⚠️ Storage is full. Export a backup, stat.'); } };
 const saveSoon = () => { clearTimeout(saveT); saveT = setTimeout(save, 350); };
 
 /* ---------- data queries ---------- */
@@ -98,19 +106,65 @@ function streak() {
 function topActs(n) {
   const c = {};
   S.logs.forEach(l => c[l.activity] = (c[l.activity] || 0) + 1);
-  const rank = [...S.activities].sort((a, b) => (c[b.name] || 0) - (c[a.name] || 0));
-  return rank.slice(0, n);
+  return [...S.activities].sort((a, b) => (c[b.name] || 0) - (c[a.name] || 0)).slice(0, n);
 }
+const isBirthday = () => { const b = S.settings.dob; return !!b && b.slice(5) === today().slice(5); };
+
+/* ---------- icons ---------- */
+const ICON = {
+  today: '<svg viewBox="0 0 24 24"><path d="M3 11.5 12 4l9 7.5"/><path d="M5 10v9a1 1 0 0 0 1 1h4v-5h4v5h4a1 1 0 0 0 1-1v-9"/></svg>',
+  journal: '<svg viewBox="0 0 24 24"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3V4z"/><path d="M9 9h6M9 13h4"/></svg>',
+  time: '<svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9.5 2.5h5"/></svg>',
+  plan: '<svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>',
+  tasks: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12.5 3 3 5-6"/></svg>',
+  insights: '<svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/></svg>',
+  gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
+};
+
+/* ---------- the voice: copy lives here ---------- */
+const SUBS = {
+  journal: ['Dear diary, it’s me again.', 'Spill it. Nobody’s reading but you.', 'Your brain’s group chat, but private.', 'Overthink here. It’s cheaper than therapy.'],
+  time: ['Receipts for your time.', 'Where did the hours actually go?', 'Spend time on purpose, or at least on something.', 'Time is money. Pay attention.'],
+  plan: ['Future you says thanks.', 'Plans > vibes. Occasionally.', 'Put it in the calendar, not in your head.', 'Because “I’ll remember” is a lie.'],
+  tasks: ['Plan it. Do it. Dopamine.', 'Tiny wins, big energy.', 'Small tasks. Smug feeling.', 'Make a list. Feel like a CEO.'],
+  insights: ['Your life, but with graphs.', 'The numbers don’t lie. They do judge a little.', 'Data about you, for you, by you.', 'Proof you were busy. Or not.'],
+};
+const GREET = [
+  [5, ['Why are you up?', 'Night owl hours', 'Sleep is a layer too']],
+  [12, ['Rise and mildly shine', 'Good morning', 'Morning, legend']],
+  [17, ['Afternoon check-in', 'Post-lunch, pre-panic', 'Afternoon, champ']],
+  [21, ['Evening, you', 'Golden hour, big energy', 'Good evening']],
+  [25, ['Wind-down o’clock', 'Night shift', 'Almost cozy time']],
+];
+const greeting = () => { const h = new Date().getHours(); const g = GREET.find(x => h < x[0]) || GREET[4]; return pick(g[1]); };
+function quip(tot, goal) {
+  if (tot === 0) return rnd(['Zero hours logged. The day is young, and so is your potential.', 'Nothing tracked yet. Press a button. Any button. Okay, the timer one.', 'The timer’s lonely. Just saying.', 'A blank slate. Terrifying. Exciting. Mostly terrifying.']);
+  if (tot < goal * .5) return rnd(['Warming up. Respectable.', 'Good start. The couch has noticed your absence.', 'Progress! Don’t let it go to your head. Yet.']);
+  if (tot < goal) return rnd(['Almost at goal. You can smell the finish line.', 'So close. Don’t you dare quit now.', 'One more block and you’re basically legendary.']);
+  return rnd(['Goal smashed. Go eat something nice.', 'Overachiever alert. Please hydrate.', 'You did the thing. Now do nothing, guilt-free.', 'Goal crushed. Be insufferable about it. You earned it.']);
+}
+const POP = ['Crushed it.', 'One less thing.', 'Tick. Satisfying, right?', 'Look at you go.', 'Productivity: unlocked.', 'Deleted from brain. Done.'];
 
 /* ---------- ui state ---------- */
-const TABS = [['today', '🏠', 'Today'], ['journal', '📓', 'Journal'], ['time', '⏱️', 'Time'], ['plan', '🗓️', 'Calendar'], ['tasks', '✅', 'Tasks'], ['insights', '📊', 'Insights']];
+const TABS = [['today', 'Today'], ['journal', 'Journal'], ['time', 'Time'], ['plan', 'Plan'], ['tasks', 'Tasks'], ['insights', 'Stats']];
 const ui = { tab: 'today', logDate: today(), jDate: today(), taskScope: 'day', taskDate: today(), taskWeek: weekStart(today()), cal: today().slice(0, 7), sel: today(), range: 7, jq: '' };
 
-/* ---------- toast & sheet ---------- */
+/* ---------- toast, confetti & sheet ---------- */
 let toastT;
 function toast(msg) {
   const t = $('#toast'); t.textContent = msg; t.classList.add('show');
   clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 3200);
+}
+function burst(el) {
+  const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+  const cs = getComputedStyle(document.documentElement);
+  const cols = [cs.getPropertyValue('--acc').trim(), cs.getPropertyValue('--acc2').trim(), '#ffd166', '#ef476f', '#06d6a0'];
+  for (let i = 0; i < 16; i++) {
+    const c = document.createElement('i'); c.className = 'confetti';
+    const a = Math.random() * Math.PI * 2, d = 40 + Math.random() * 70;
+    c.style.cssText = `left:${x}px;top:${y}px;background:${cols[i % cols.length] || '#fc0'};--dx:${Math.cos(a) * d}px;--dy:${Math.sin(a) * d + 30}px;--rot:${Math.random() * 720 - 360}deg`;
+    document.body.appendChild(c); setTimeout(() => c.remove(), 950);
+  }
 }
 function sheet(html) {
   closeSheet(true);
@@ -125,7 +179,7 @@ function sheet(html) {
 function closeSheet(instant) {
   const w = $('#sheet'); if (!w) return;
   w.id = ''; w.classList.remove('open'); document.body.classList.remove('lock');
-  setTimeout(() => w.remove(), instant ? 0 : 350);
+  setTimeout(() => w.remove(), instant ? 0 : 380);
 }
 
 /* ---------- theme ---------- */
@@ -137,90 +191,92 @@ function applyTheme(t) {
 
 /* ---------- shared components ---------- */
 function head(title, sub) {
-  return `<header class="top"><div><h1>${title}</h1>${sub ? `<div class="sub">${sub}</div>` : ''}</div><button class="gear" data-a="settings" aria-label="Settings">⚙️</button></header>`;
+  return `<header class="top"><div><h1>${title}</h1>${sub ? `<div class="sub">${sub}</div>` : ''}</div><button class="gear" data-a="settings" aria-label="Settings">${ICON.gear}</button></header>`;
 }
 function ring(p, size, stroke, big, small) {
   const r = (size - stroke) / 2, C = 2 * Math.PI * r;
   return `<div class="ring" style="width:${size}px;height:${size}px"><svg width="${size}" height="${size}">
-    <circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="currentColor" stroke-opacity=".18" stroke-width="${stroke}"/>
+    <circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="currentColor" stroke-opacity=".2" stroke-width="${stroke}"/>
     <circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="currentColor" stroke-width="${stroke}" stroke-linecap="round" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - Math.min(1, p))}"/>
-  </svg><div class="c"><div><div style="font-size:${size / 4.2}px;font-weight:800">${big}</div><div style="font-size:11px;opacity:.75">${small}</div></div></div></div>`;
+  </svg><div class="c"><div><div style="font-family:var(--fh);font-size:${size / 3.9}px;font-weight:800;letter-spacing:-.03em">${big}</div><div style="font-size:11px;opacity:.75;margin-top:2px">${small}</div></div></div></div>`;
 }
-const layTag = k => `<span class="tag" style="--c:${L(k).c}">${L(k).i} ${L(k).n}</span>`;
-function layerBars(m, total) {
+function layerBars(m) {
   const rows = Object.keys(LAYERS).filter(k => m[k] > 0).sort((a, b) => m[b] - m[a]);
-  if (!rows.length) return `<div class="empty"><span class="e">⏱️</span>Nothing tracked yet.<br>Start a timer or log an activity.</div>`;
+  if (!rows.length) return `<div class="empty"><span class="e">🦗</span>Zero hours logged. The timer is right there.<br>It will not press itself.</div>`;
   const mx = Math.max(...rows.map(k => m[k]));
   return rows.map(k => `<div class="lrow"><div class="n">${L(k).i} ${L(k).n}</div><div class="bar" style="--c:${L(k).c}"><i style="width:${m[k] / mx * 100}%"></i></div><div class="v">${dur(m[k])}</div></div>`).join('');
 }
+function ideasBlock() {
+  return `<div class="ideas"><div class="small mute">Out of ideas? Borrow one (rename or delete anytime):</div><div class="chips">${IDEAS.map(([n, l]) => `<button class="chip dash" data-a="addIdea" data-n="${esc(n)}" data-l="${l}">${L(l).i} ${n}</button>`).join('')}</div></div>`;
+}
 function timerCard() {
   const t = S.timer;
-  if (t) return `<div class="card hero"><div class="row between"><div class="grow"><div class="small mute"><span class="pulse"></span>Tracking now</div>
-    <div class="ellip" style="font-size:19px;font-weight:700;margin:3px 0 8px">${L(t.layer).i} ${esc(t.activity)}</div>
+  if (t) return `<div class="card hero"><div class="row between"><div class="grow"><div class="small mute"><span class="pulse"></span>Clock’s ticking, no pressure</div>
+    <div class="ellip" style="font-family:var(--fh);font-size:21px;font-weight:800;margin:4px 0 10px">${L(t.layer).i} ${esc(t.activity)}</div>
     <div class="clock" data-clock>${clockStr(Date.now() - t.start)}</div></div>
-    <div style="display:grid;gap:8px"><button class="btn ghost" data-a="stop" style="background:rgba(0,0,0,.22);color:inherit">■ Stop & save</button>
-    <button class="btn ghost sm" data-a="discard" style="background:rgba(0,0,0,.12);color:inherit">Discard</button></div></div></div>`;
+    <div style="display:grid;gap:8px"><button class="btn" data-a="stop" style="background:rgba(0,0,0,.25);color:inherit;box-shadow:none">■ Done</button>
+    <button class="btn sm" data-a="discard" style="background:rgba(0,0,0,.12);color:inherit;box-shadow:none">Bin it</button></div></div></div>`;
+  if (!S.activities.length) return `<div class="card"><h3>Start tracking</h3><div class="empty" style="padding:6px 6px 14px"><span class="e">🌱</span><b style="color:var(--text)">No activities yet.</b><br>Name the thing you do. Pick a layer. Press go.</div>
+    <button class="btn block" data-a="startForm">＋ Create my first activity</button>${ideasBlock()}</div>`;
   const chips = topActs(6).map(a => `<button class="chip" data-a="quick" data-n="${esc(a.name)}">${L(a.layer).i} ${esc(a.name)}</button>`).join('');
-  return `<div class="card"><h3>Start tracking <a data-a="startForm">New activity</a></h3><div class="chips">${chips}</div></div>`;
+  return `<div class="card"><h3>Start the clock <a data-a="startForm">＋ New</a></h3><div class="chips">${chips}</div></div>`;
 }
-
 function targetsCard() {
   const T = S.settings.targets || {}, ks = Object.keys(LAYERS).filter(k => +T[k] > 0);
-  if (!ks.length) return `<div class="card"><h3>Weekly layer targets <a data-a="settings">Set</a></h3><div class="empty" style="padding:8px">Set hours per week for Body, Study, etc. in Settings.</div></div>`;
+  if (!ks.length) return `<div class="card"><h3>Weekly targets <a data-a="settings">Set some</a></h3><div class="small mute">Give each layer a weekly goal. Accountability, but make it cute.</div></div>`;
   const w = weekStart(today()), m = layerMins(w, addDays(w, 6));
-  return `<div class="card"><h3>Weekly layer targets <a data-a="settings">Edit</a></h3>${ks.map(k => { const g = T[k] * 60, p = Math.min(1, m[k] / g); return `<div class="lrow"><div class="n">${L(k).i} ${L(k).n}</div><div class="bar" style="--c:${L(k).c}"><i style="width:${p * 100}%"></i></div><div class="v" style="width:82px">${m[k] >= g ? '✓ ' : ''}${hrs(m[k])}/${T[k]}h</div></div>`; }).join('')}</div>`;
+  return `<div class="card"><h3>Weekly targets <a data-a="settings">Edit</a></h3>${ks.map(k => { const g = T[k] * 60, p = Math.min(1, m[k] / g); return `<div class="lrow"><div class="n">${L(k).i} ${L(k).n}</div><div class="bar" style="--c:${L(k).c}"><i style="width:${p * 100}%"></i></div><div class="v" style="width:84px">${m[k] >= g ? '✓ ' : ''}${hrs(m[k])}/${T[k]}h</div></div>`; }).join('')}</div>`;
 }
 
 /* ============================================================
    VIEWS
    ============================================================ */
-const isBirthday = () => { const b = S.settings.dob; return !!b && b.slice(5) === today().slice(5); };
 function vToday() {
   const d = today(), tot = minsOn(d), goal = Math.max(1, S.settings.goal) * 60;
-  const h = new Date().getHours();
-  const hello = h < 5 ? 'Still up' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : h < 21 ? 'Good evening' : 'Good night';
   const tasks = tasksFor('day', d), done = tasks.filter(t => t.done).length;
   const wk = tasksFor('week', weekStart(d)), wdone = wk.filter(t => t.done).length;
-  const evs = eventsOn(d), up = upcoming(d, 3), je = S.journal[d];
-  const st = streak();
+  const evs = eventsOn(d), up = upcoming(d, 3), je = S.journal[d], st = streak();
   const open = tasks.filter(t => !t.done).slice(0, 5);
-  return head(`${hello}${S.settings.name ? ', ' + esc(S.settings.name) : ''}`, (isBirthday() ? '🎂 Happy birthday! · ' : '') + fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })) +
-    `<div class="card hero"><div class="row" style="gap:18px">${ring(tot / goal, 112, 11, hrs(tot), `of ${S.settings.goal}h goal`)}
-      <div class="grow"><div style="font-weight:800;font-size:19px">${tot >= goal ? 'Goal crushed 🔥' : tot > 0 ? 'Momentum building' : 'A blank, perfect day'}</div>
-      <div class="small mute" style="margin-top:4px">${st ? `🔥 ${st}-day streak` : 'Log something to start a streak'}</div>
-      <div class="small mute" style="margin-top:2px">${tasks.length ? `${done}/${tasks.length} tasks done` : 'No tasks planned'}</div></div></div></div>` +
-    timerCard() + targetsCard() +
-    `<div class="card"><h3>Today's layers <a data-a="go" data-t="insights">Insights</a></h3>${layerBars(layerMins(d, d), tot)}</div>` +
-    `<div class="card"><h3>To-do today <a data-a="go" data-t="tasks">Open</a></h3>${open.length ? open.map(t => `<div class="item task"><button class="check" data-a="tick" data-id="${t.id}"></button><div class="t grow">${esc(t.text)}</div></div>`).join('') :
-      `<div class="empty">${tasks.length ? '🎉 All done for today' : 'Nothing planned yet'}</div>`}
-      ${wk.length ? `<hr><div class="small mute">Week focus: ${wdone}/${wk.length} done</div><div class="bar" style="margin-top:6px"><i style="width:${wdone / wk.length * 100}%"></i></div>` : ''}</div>` +
-    `<div class="card"><h3>Coming up <a data-a="go" data-t="plan">Calendar</a></h3>${evs.concat(up).length ? evs.concat(up).map(evRow(false)).join('') : `<div class="empty">No events. Enjoy the space.</div>`}</div>` +
+  const name = S.settings.name ? `, ${esc(S.settings.name.split(' ')[0])}` : '';
+  const title = isBirthday() ? `Happy birthday${name}! 🎂` : `${greeting()}${name}`;
+  return head(title, (isBirthday() ? 'Cake > productivity today. ' : '') + fmt(d, { weekday: 'long', day: 'numeric', month: 'long' })) +
+    `<div class="card hero"><div class="row" style="gap:18px">${ring(tot / goal, 116, 12, hrs(tot), `of ${S.settings.goal}h goal`)}
+      <div class="grow"><div style="font-family:var(--fh);font-weight:800;font-size:21px;line-height:1.15">${tot >= goal ? 'Goal smashed 🔥' : tot > 0 ? 'Momentum: loading' : 'Blank slate energy'}</div>
+      <div class="small mute" style="margin-top:6px">${st ? `🔥 ${st}-day streak${st > 6 ? ' (unhinged, respect)' : ''}` : 'No streak yet. Start one today.'}</div>
+      <div class="small mute" style="margin-top:2px">${tasks.length ? `${done}/${tasks.length} tasks tamed` : 'No tasks. Bold strategy.'}</div></div></div></div>` +
+    `<div class="quip">${quip(tot, goal)}</div>` + timerCard() + targetsCard() +
+    `<div class="card"><h3>Today’s layers <a data-a="go" data-t="insights">Stats</a></h3>${layerBars(layerMins(d, d))}</div>` +
+    `<div class="card"><h3>To-do today <a data-a="go" data-t="tasks">Open</a></h3>${open.length ? open.map(t => `<div class="item task"><button class="check" data-a="tick" data-id="${t.id}">✓</button><div class="t grow">${esc(t.text)}</div></div>`).join('') :
+      `<div class="empty" style="padding:12px"><span class="e">${tasks.length ? '🎉' : '🫥'}</span>${tasks.length ? 'Everything done. Go touch grass.' : 'Nothing planned. Add one tiny task?'}</div>`}
+      ${wk.length ? `<hr><div class="small mute">This week’s big goals: ${wdone}/${wk.length}</div><div class="bar" style="margin-top:8px"><i style="width:${wdone / wk.length * 100}%"></i></div>` : ''}</div>` +
+    `<div class="card"><h3>Coming up <a data-a="go" data-t="plan">Calendar</a></h3>${evs.concat(up).length ? evs.concat(up).map(evRow(false)).join('') : `<div class="empty" style="padding:12px"><span class="e">🏝️</span>Nothing scheduled. Suspiciously free.</div>`}</div>` +
     `<div class="card" data-a="go" data-t="journal" style="cursor:pointer"><h3>Journal</h3>${je && (je.text || je.mood != null) ?
-      `<div class="row"><div style="font-size:32px">${je.mood != null ? MOODS[je.mood] : '📓'}</div><div class="grow small mute" style="display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden">${esc(je.text || 'Mood saved. Tap to write more.')}</div></div>` :
-      `<div class="row"><div style="font-size:32px">✍️</div><div class="grow"><b>How was today?</b><div class="small mute">Two minutes of writing beats an hour of thinking.</div></div></div>`}</div>`;
+      `<div class="row"><div style="font-size:34px">${je.mood != null ? MOODS[je.mood] : '📓'}</div><div class="grow small mute" style="display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden">${esc(je.text || 'Mood logged. Tap to say more.')}</div></div>` :
+      `<div class="row"><div style="font-size:34px">✍️</div><div class="grow"><b>How’s the vibe?</b><div class="small mute">Two minutes of writing beats two hours of overthinking.</div></div></div>`}</div>`;
 }
 
 function evRow(showDate = true) {
-  return e => `<div class="item" data-a="editEv" data-id="${e.id}" style="cursor:pointer"><div style="width:62px;flex:none"><div style="font-weight:800">${e.time ? time12(e.time) : 'All day'}</div>
+  return e => `<div class="item" data-a="editEv" data-id="${e.id}" style="cursor:pointer"><div style="width:64px;flex:none"><div style="font-weight:800">${e.time ? time12(e.time) : 'All day'}</div>
     ${showDate || e.date !== today() ? `<div class="small mute">${niceDate(e.date)}</div>` : ''}</div>
     <div class="grow"><div class="t ellip">${esc(e.title)}</div>${e.note ? `<div class="small mute ellip">${esc(e.note)}</div>` : ''}</div>${e.repeat ? '<span title="Repeats">🔁</span>' : ''}${e.remind !== '' && e.remind != null ? '<span title="Reminder">🔔</span>' : ''}</div>`;
 }
 
+const J_HINTS = ['What happened? What are you feeling? What do you want to remember?', 'Brain dump zone. Typos welcome.', 'Today’s plot, in your own words…', 'What would you tell a friend about today?'];
 function vJournal() {
   const d = ui.jDate, j = S.journal[d] || {};
-  const dates = Object.keys(S.journal).filter(k => { const e = S.journal[k]; return (e.text || e.wins || e.grat || e.lesson) ; }).sort().reverse();
-  return head('Journal', 'Private. Never leaves this phone.') +
-    `<div class="row between" style="margin-bottom:12px"><button class="icon-btn" data-a="jd" data-n="-1">‹</button>
-      <div style="text-align:center"><b>${niceDate(d)}</b><div class="small mute">${fmt(d, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</div></div>
+  const dates = Object.keys(S.journal).filter(k => { const e = S.journal[k]; return e.text || e.wins || e.grat || e.lesson; });
+  return head('Journal', pick(SUBS.journal)) +
+    `<div class="row between" style="margin-bottom:14px"><button class="icon-btn" data-a="jd" data-n="-1">‹</button>
+      <div style="text-align:center"><b style="font-family:var(--fh);font-size:18px">${niceDate(d)}</b><div class="small mute">${fmt(d, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</div></div>
       <button class="icon-btn" data-a="jd" data-n="1">›</button></div>
-    <div class="card"><h3>Mood <span class="saved" id="saved"></span></h3><div class="moods">${MOODS.map((m, i) => `<button data-a="mood" data-i="${i}" class="${j.mood === i ? 'on' : ''}">${m}</button>`).join('')}</div></div>
-    <div class="card"><h3>Your day</h3><textarea id="j-text" data-j="text" placeholder="What happened? What are you feeling? What do you want to remember?" style="min-height:170px">${esc(j.text || '')}</textarea>
+    <div class="card"><h3>Mood check <span class="saved" id="saved"></span></h3><div class="moods">${MOODS.map((m, i) => `<button data-a="mood" data-i="${i}" class="${j.mood === i ? 'on' : ''}">${m}</button>`).join('')}</div><div class="moodline" id="moodline">${j.mood != null ? MOOD_LINES[j.mood] : 'Tap one. No wrong answers.'}</div></div>
+    <div class="card"><h3>Your day</h3><textarea id="j-text" data-j="text" placeholder="${pick(J_HINTS)}" style="min-height:170px">${esc(j.text || '')}</textarea>
       <div class="small mute" id="wc" style="margin-top:6px;text-align:right">${(j.text || '').trim() ? j.text.trim().split(/\s+/).length : 0} words</div></div>
-    <div class="card"><h3>Reflect</h3>
-      <label class="f"><span>🏆 Wins today</span><textarea data-j="wins" style="min-height:70px" placeholder="Even tiny ones count">${esc(j.wins || '')}</textarea></label>
-      <label class="f"><span>🙏 Grateful for</span><textarea data-j="grat" style="min-height:70px" placeholder="Three things">${esc(j.grat || '')}</textarea></label>
-      <label class="f" style="margin:0"><span>🌱 Do better tomorrow</span><textarea data-j="lesson" style="min-height:70px" placeholder="One adjustment">${esc(j.lesson || '')}</textarea></label></div>
-    <div class="card"><h3>Past entries (${dates.length})</h3><input type="search" id="jq" placeholder="Search your journal…" value="${esc(ui.jq)}"><div id="jlist" style="margin-top:6px">${jList()}</div></div>`;
+    <div class="card"><h3>The quick reflect</h3>
+      <label class="f"><span>🏆 Wins (even tiny ones)</span><textarea data-j="wins" style="min-height:70px" placeholder="Getting out of bed counts.">${esc(j.wins || '')}</textarea></label>
+      <label class="f"><span>🙏 Grateful for</span><textarea data-j="grat" style="min-height:70px" placeholder="Three things. Coffee is allowed.">${esc(j.grat || '')}</textarea></label>
+      <label class="f" style="margin:0"><span>🌱 Tomorrow, I’ll try to…</span><textarea data-j="lesson" style="min-height:70px" placeholder="One adjustment. Just one.">${esc(j.lesson || '')}</textarea></label></div>
+    <div class="card"><h3>Past chapters (${dates.length})</h3><input type="search" id="jq" placeholder="Search your own brain…" value="${esc(ui.jq)}"><div id="jlist" style="margin-top:6px">${jList()}</div></div>`;
 }
 function jList() {
   const q = ui.jq.toLowerCase();
@@ -228,21 +284,21 @@ function jList() {
     const e = S.journal[k]; const all = [e.text, e.wins, e.grat, e.lesson].join(' ');
     return all.trim() && (!q || all.toLowerCase().includes(q));
   }).sort().reverse().slice(0, 60);
-  if (!rows.length) return `<div class="empty">${q ? 'No matches.' : 'Your entries will appear here.'}</div>`;
-  return rows.map(k => { const e = S.journal[k]; return `<div class="item" data-a="jopen" data-d="${k}" style="cursor:pointer"><div style="font-size:24px">${e.mood != null ? MOODS[e.mood] : '📝'}</div>
+  if (!rows.length) return `<div class="empty"><span class="e">${q ? '🔍' : '📖'}</span>${q ? 'Nothing matches. Your past self was quieter than expected.' : 'Your future memoir is waiting for chapter one.'}</div>`;
+  return rows.map(k => { const e = S.journal[k]; return `<div class="item" data-a="jopen" data-d="${k}" style="cursor:pointer"><div style="font-size:26px">${e.mood != null ? MOODS[e.mood] : '📝'}</div>
     <div class="grow"><div class="t">${fmt(k, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}</div><div class="small mute ellip">${esc((e.text || e.wins || e.grat || e.lesson).replace(/\n/g, ' '))}</div></div></div>`; }).join('');
 }
 
 function vTime() {
   const d = ui.logDate, logs = logsOn(d), tot = minsOn(d);
-  return head('Time', 'Where did the hours actually go?') + timerCard() +
-    `<div class="row between" style="margin:4px 0 12px"><button class="icon-btn" data-a="ld" data-n="-1">‹</button>
-      <div style="text-align:center"><b>${niceDate(d)}</b><div class="small mute">${dur(tot)} tracked</div></div><button class="icon-btn" data-a="ld" data-n="1">›</button></div>
-    <div class="card"><h3>By layer</h3>${layerBars(layerMins(d, d), tot)}</div>
-    <div class="card"><h3>Entries <a data-a="logForm">+ Add manually</a></h3>${logs.length ? logs.map(l => `<div class="item" data-a="logForm" data-id="${l.id}" style="cursor:pointer">
-      <div style="width:44px;height:44px;border-radius:calc(var(--r)*.5);display:grid;place-items:center;font-size:22px;background:color-mix(in srgb,${L(l.layer).c} 22%,transparent)">${L(l.layer).i}</div>
+  return head('Time', pick(SUBS.time, 1)) + timerCard() +
+    `<div class="row between" style="margin:4px 0 14px"><button class="icon-btn" data-a="ld" data-n="-1">‹</button>
+      <div style="text-align:center"><b style="font-family:var(--fh);font-size:18px">${niceDate(d)}</b><div class="small mute">${dur(tot)} on the books</div></div><button class="icon-btn" data-a="ld" data-n="1">›</button></div>
+    <div class="card"><h3>By layer</h3>${layerBars(layerMins(d, d))}</div>
+    <div class="card"><h3>Entries <a data-a="logForm">＋ Add manually</a></h3>${logs.length ? logs.map(l => `<div class="item" data-a="logForm" data-id="${l.id}" style="cursor:pointer">
+      <div style="width:46px;height:46px;border-radius:calc(var(--r)*.55);display:grid;place-items:center;font-size:22px;background:color-mix(in srgb,${L(l.layer).c} 22%,transparent)">${L(l.layer).i}</div>
       <div class="grow"><div class="t ellip">${esc(l.activity)}</div><div class="small mute ellip">${l.start ? new Date(l.start).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + ' · ' : ''}${esc(l.note || L(l.layer).n)}</div></div>
-      <b>${dur(l.mins)}</b></div>`).join('') : `<div class="empty"><span class="e">🕳️</span>No entries for this day.</div>`}</div>`;
+      <b style="font-family:var(--fh)">${dur(l.mins)}</b></div>`).join('') : `<div class="empty"><span class="e">🕳️</span>Nothing logged. This day happened strictly off the record.</div>`}</div>`;
 }
 
 function vPlan() {
@@ -258,12 +314,12 @@ function vPlan() {
     return `<button class="d ${o ? 'o' : ''} ${d === today() ? 't' : ''} ${d === ui.sel ? 's' : ''}" data-a="sel" data-d="${d}">${+d.slice(8)}<span class="dots">${ev ? '<i></i>' : ''}${j ? '<i class="j"></i>' : ''}</span></button>`;
   }
   const evs = eventsOn(ui.sel), up = upcoming(ui.sel, 5);
-  return head('Calendar', 'Events & reminders') +
-    `<div class="card"><div class="row between" style="margin-bottom:10px"><button class="icon-btn" data-a="cm" data-n="-1">‹</button>
-      <b style="font-size:17px">${first.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</b><button class="icon-btn" data-a="cm" data-n="1">›</button></div><div class="cal">${cells}</div></div>
-    <div class="card"><h3>${niceDate(ui.sel)} <a data-a="evForm">+ Add event</a></h3>${evs.length ? evs.map(evRow(false)).join('') : `<div class="empty">Nothing scheduled.</div>`}</div>
+  return head('Plan', pick(SUBS.plan)) +
+    `<div class="card"><div class="row between" style="margin-bottom:12px"><button class="icon-btn" data-a="cm" data-n="-1">‹</button>
+      <b style="font-family:var(--fh);font-size:19px">${first.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</b><button class="icon-btn" data-a="cm" data-n="1">›</button></div><div class="cal">${cells}</div></div>
+    <div class="card"><h3>${niceDate(ui.sel)} <a data-a="evForm">＋ Add event</a></h3>${evs.length ? evs.map(evRow(false)).join('') : `<div class="empty"><span class="e">🏝️</span>Nothing scheduled. Suspiciously free.</div>`}</div>
     ${up.length ? `<div class="card"><h3>After that</h3>${up.map(evRow(true)).join('')}</div>` : ''}
-    <div class="card"><h3>🔔 Real iPhone alerts</h3><div class="small mute" style="margin-bottom:12px">iOS web apps can't ring while closed. Send events to the built-in iPhone Calendar for guaranteed lock-screen alerts.</div>
+    <div class="card"><h3>🔔 Real lock-screen alerts</h3><div class="small mute" style="margin-bottom:12px">iPhone web apps can’t buzz while closed (Apple’s rules, not mine). Send events to the built-in Calendar and it’ll nag you properly.</div>
       <button class="btn ghost block" data-a="icsAll">Send all events to iPhone Calendar</button></div>`;
 }
 
@@ -276,17 +332,18 @@ function vTasks() {
   const canCarry = stale.length && key === (isDay ? today() : weekStart(today()));
   const label = isDay ? niceDate(key) : (key === weekStart(today()) ? 'This week' : `Week of ${fmt(key, { day: 'numeric', month: 'short' })}`);
   const sub = isDay ? fmt(key, { weekday: 'long', day: 'numeric', month: 'long' }) : `${fmt(key, { day: 'numeric', month: 'short' })} – ${fmt(addDays(key, 6), { day: 'numeric', month: 'short' })}`;
-  return head('Tasks', 'Plan it. Do it. Tick it.') +
+  const allDone = list.length && done === list.length;
+  return head('Tasks', pick(SUBS.tasks)) +
     `<div class="seg"><button data-a="scope" data-s="day" class="${isDay ? 'on' : ''}">Daily</button><button data-a="scope" data-s="week" class="${!isDay ? 'on' : ''}">Weekly</button></div>
-    <div class="row between" style="margin-bottom:12px"><button class="icon-btn" data-a="tn" data-n="-1">‹</button>
-      <div style="text-align:center"><b>${label}</b><div class="small mute">${sub}</div></div><button class="icon-btn" data-a="tn" data-n="1">›</button></div>
-    <div class="card"><div class="row between" style="margin-bottom:8px"><b>${done}/${list.length} complete</b><span class="small mute">${list.length ? Math.round(done / list.length * 100) : 0}%</span></div>
+    <div class="row between" style="margin-bottom:14px"><button class="icon-btn" data-a="tn" data-n="-1">‹</button>
+      <div style="text-align:center"><b style="font-family:var(--fh);font-size:18px">${label}</b><div class="small mute">${sub}</div></div><button class="icon-btn" data-a="tn" data-n="1">›</button></div>
+    <div class="card"><div class="row between" style="margin-bottom:10px"><b>${allDone ? 'All done. Legend.' : `${done}/${list.length} tamed`}</b><span class="small mute">${list.length ? Math.round(done / list.length * 100) : 0}%</span></div>
       <div class="bar"><i style="width:${list.length ? done / list.length * 100 : 0}%"></i></div></div>
     <div class="card">${list.length ? list.map(t => `<div class="item task ${t.done ? 'done' : ''}"><button class="check ${t.done ? 'on' : ''}" data-a="tick" data-id="${t.id}">✓</button>
       <div class="t grow" data-a="editTask" data-id="${t.id}" style="cursor:pointer">${esc(t.text)}</div><button class="icon-btn" data-a="delTask" data-id="${t.id}" aria-label="Delete">✕</button></div>`).join('') :
-      `<div class="empty"><span class="e">${isDay ? '☀️' : '🎯'}</span>${isDay ? 'No tasks for this day.' : 'Set 3–5 big goals for the week.'}</div>`}
-      <form class="add" data-form="task"><input type="text" name="text" placeholder="${isDay ? 'Add a task for this day…' : 'Add a goal for this week…'}" autocomplete="off" enterkeyhint="done"><button class="btn" type="submit">Add</button></form></div>
-    ${canCarry ? `<button class="btn ghost block" data-a="carry">↪ Bring forward ${stale.length} unfinished from earlier</button>` : ''}`;
+      `<div class="empty"><span class="e">${isDay ? '🫥' : '🎯'}</span>${isDay ? 'Nothing planned. Bold strategy.<br>Add one tiny task?' : 'Set 3–5 big goals for the week.<br>Dream big, schedule bigger.'}</div>`}
+      <form class="add" data-form="task"><input type="text" name="text" placeholder="${isDay ? 'Add something to conquer…' : 'Add a goal for this week…'}" autocomplete="off" enterkeyhint="done"><button class="btn" type="submit">Add</button></form></div>
+    ${canCarry ? `<button class="btn ghost block" data-a="carry">↪ Drag ${stale.length} unfinished ${stale.length > 1 ? 'tasks' : 'task'} here (no shame)</button>` : ''}`;
 }
 
 function vInsights() {
@@ -294,32 +351,29 @@ function vInsights() {
   const m = layerMins(a, b), tot = Object.values(m).reduce((x, y) => x + y, 0);
   const per = days.map(minsOn), activeN = per.filter(x => x > 0).length;
   const goal = S.settings.goal * 60;
-  // top activities
   const ac = {}; S.logs.forEach(l => { if (l.date >= a && l.date <= b) { ac[l.activity] = ac[l.activity] || { m: 0, layer: l.layer }; ac[l.activity].m += l.mins; } });
   const topA = Object.entries(ac).sort((x, y) => y[1].m - x[1].m).slice(0, 6);
-  // tasks
   const tk = S.tasks.filter(t => t.scope === 'day' && t.key >= a && t.key <= b);
   const tdone = tk.filter(t => t.done).length;
-  // mood
   const moods = days.map(d => S.journal[d] && S.journal[d].mood);
   const mv = moods.filter(x => x != null);
   const jn = days.filter(d => S.journal[d] && S.journal[d].text).length;
-  return head('Insights', 'Your life, by the numbers') +
+  return head('Stats', pick(SUBS.insights)) +
     `<div class="seg">${[[7, '7 days'], [30, '30 days'], [90, '90 days']].map(([v, t]) => `<button data-a="range" data-n="${v}" class="${n === v ? 'on' : ''}">${t}</button>`).join('')}</div>
     <div class="grid2" style="margin-bottom:14px">
-      <div class="card hero" style="margin:0"><div class="small mute">Total tracked</div><div class="big">${hrs(tot)}</div><div class="small mute">${activeN}/${n} active days</div></div>
-      <div class="card" style="margin:0"><div class="small mute">Daily average</div><div class="big">${hrs(tot / n)}</div><div class="small mute">goal ${S.settings.goal}h</div></div></div>
+      <div class="card hero" style="margin:0"><div class="small mute">Hours logged</div><div class="big">${hrs(tot)}</div><div class="small mute" style="margin-top:6px">${activeN} of ${n} days showed up</div></div>
+      <div class="card" style="margin:0"><div class="small mute">Daily average</div><div class="big">${hrs(tot / n)}</div><div class="small mute" style="margin-top:6px">goal: ${S.settings.goal}h</div></div></div>
     ${targetsCard()}
-    <div class="card"><h3>Hours per day</h3>${barChart(days, goal)}</div>
-    <div class="card"><h3>Life layers</h3>${tot ? `<div class="row" style="gap:18px;align-items:flex-start">${donut(m, tot)}<div class="grow">${Object.keys(LAYERS).map(k => `<div class="row small" style="margin:6px 0"><i style="width:10px;height:10px;border-radius:50%;background:${L(k).c};flex:none"></i><span class="grow">${L(k).n}</span><b>${hrs(m[k])}</b><span class="mute" style="width:38px;text-align:right">${Math.round(m[k] / tot * 100)}%</span></div>`).join('')}</div></div>` : `<div class="empty">Track time to see your layers.</div>`}</div>
-    ${topA.length ? `<div class="card"><h3>Top activities</h3>${topA.map(([k, v]) => `<div class="lrow"><div class="n" style="width:120px" >${L(v.layer).i} <span class="ellip">${esc(k)}</span></div><div class="bar" style="--c:${L(v.layer).c}"><i style="width:${v.m / topA[0][1].m * 100}%"></i></div><div class="v">${dur(v.m)}</div></div>`).join('')}</div>` : ''}
-    <div class="card"><h3>Mind & habits</h3><div class="grid2"><div><div class="big" style="font-size:26px">🔥 ${streak()}</div><div class="small mute">day streak</div></div>
-      <div><div class="big" style="font-size:26px">${jn}/${n}</div><div class="small mute">days journaled</div></div>
-      <div style="margin-top:8px"><div class="big" style="font-size:26px">${tk.length ? Math.round(tdone / tk.length * 100) + '%' : '—'}</div><div class="small mute">tasks completed</div></div>
-      <div style="margin-top:8px"><div class="big" style="font-size:26px">${mv.length ? MOODS[Math.round(mv.reduce((x, y) => x + y, 0) / mv.length)] : '—'}</div><div class="small mute">average mood</div></div></div>
+    <div class="card"><h3>Hours per day</h3>${tot ? barChart(days, goal) : `<div class="empty"><span class="e">📉</span>Not enough data to judge you yet.<br>Give it a day.</div>`}</div>
+    <div class="card"><h3>Life layers</h3>${tot ? `<div class="row" style="gap:18px;align-items:flex-start">${donut(m, tot)}<div class="grow">${Object.keys(LAYERS).map(k => `<div class="row small" style="margin:7px 0"><i style="width:10px;height:10px;border-radius:50%;background:${L(k).c};flex:none"></i><span class="grow">${L(k).n}</span><b>${hrs(m[k])}</b><span class="mute" style="width:38px;text-align:right">${Math.round(m[k] / tot * 100)}%</span></div>`).join('')}</div></div>` : `<div class="empty"><span class="e">🍩</span>The donut chart is hungry for data.</div>`}</div>
+    ${topA.length ? `<div class="card"><h3>Your greatest hits</h3>${topA.map(([k, v]) => `<div class="lrow"><div class="n" style="width:120px">${L(v.layer).i} <span class="ellip">${esc(k)}</span></div><div class="bar" style="--c:${L(v.layer).c}"><i style="width:${v.m / topA[0][1].m * 100}%"></i></div><div class="v">${dur(v.m)}</div></div>`).join('')}</div>` : ''}
+    <div class="card"><h3>Mind & habits</h3><div class="grid2"><div><div class="big" style="font-size:28px">🔥 ${streak()}</div><div class="small mute">day streak</div></div>
+      <div><div class="big" style="font-size:28px">${jn}/${n}</div><div class="small mute">days journaled</div></div>
+      <div style="margin-top:10px"><div class="big" style="font-size:28px">${tk.length ? Math.round(tdone / tk.length * 100) + '%' : '—'}</div><div class="small mute">tasks tamed</div></div>
+      <div style="margin-top:10px"><div class="big" style="font-size:28px">${mv.length ? MOODS[Math.round(mv.reduce((x, y) => x + y, 0) / mv.length)] : '—'}</div><div class="small mute">average mood</div></div></div>
       ${mv.length > 1 ? `<hr>${moodLine(moods)}` : ''}</div>
-    ${S.settings.dob ? `<div class="card"><h3>🌍 Life so far</h3><div class="grid2"><div><div class="big" style="font-size:26px">${Math.floor((Date.now() - parse(S.settings.dob)) / 864e5).toLocaleString()}</div><div class="small mute">days lived</div></div><div><div class="big" style="font-size:26px">${Math.floor((Date.now() - parse(S.settings.dob)) / 6048e5).toLocaleString()}</div><div class="small mute">weeks lived</div></div></div></div>` : ''}
-    <div class="card"><h3>🧭 Coach notes</h3>${coach(m, tot, per, n, tk, tdone, jn)}</div>`;
+    ${S.settings.dob ? `<div class="card"><h3>🌍 Life so far</h3><div class="grid2"><div><div class="big" style="font-size:28px">${Math.floor((Date.now() - parse(S.settings.dob)) / 864e5).toLocaleString()}</div><div class="small mute">days on this planet</div></div><div><div class="big" style="font-size:28px">${Math.floor((Date.now() - parse(S.settings.dob)) / 6048e5).toLocaleString()}</div><div class="small mute">weeks of main-character time</div></div></div></div>` : ''}
+    <div class="card"><h3>🧭 Honest coach notes</h3>${coach(m, tot, per, n, tk, tdone, jn)}</div>`;
 }
 function barChart(days, goal) {
   const W = 340, H = 140, pb = 18, n = days.length, bw = W / n;
@@ -329,7 +383,7 @@ function barChart(days, goal) {
   days.forEach((d, i) => {
     let y = H - pb; const x = i * bw + bw * .14, w = bw * .72;
     const lm = {}; logsOn(d).forEach(l => lm[l.layer] = (lm[l.layer] || 0) + l.mins);
-    Object.keys(LAYERS).forEach(k => { if (lm[k]) { const h = lm[k] * sc; y -= h; s += `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${Math.min(3, w / 3)}" fill="${L(k).c}"/>`; } });
+    Object.keys(LAYERS).forEach(k => { if (lm[k]) { const h = lm[k] * sc; y -= h; s += `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${Math.min(4, w / 3)}" fill="${L(k).c}"/>`; } });
     const lab = n <= 7 ? fmt(d, { weekday: 'narrow' }) : (i % Math.ceil(n / 6) === 0 ? +d.slice(8) : '');
     if (lab !== '') s += `<text x="${x + w / 2}" y="${H - 4}" text-anchor="middle">${lab}</text>`;
   });
@@ -347,20 +401,20 @@ function moodLine(moods) {
 }
 function coach(m, tot, per, n, tk, tdone, jn) {
   const notes = [];
-  if (!tot) notes.push('📌 Start with one timer today — even 20 minutes. Data beats guessing.');
+  if (!tot) notes.push('📌 Nothing to analyse yet. Start one timer today, even for 20 minutes. I can’t roast data that doesn’t exist.');
   else {
     const ks = Object.keys(LAYERS).filter(k => k !== 'rest').sort((a, b) => m[b] - m[a]);
-    notes.push(`${L(ks[0]).i} <b>${L(ks[0]).n}</b> dominates at ${Math.round(m[ks[0]] / tot * 100)}% of your tracked time.`);
+    notes.push(`${L(ks[0]).i} <b>${L(ks[0]).n}</b> took ${Math.round(m[ks[0]] / tot * 100)}% of your time. Someone’s got a favourite child.`);
     const lows = ['body', 'mind', 'social'].filter(k => m[k] / tot < .08);
-    if (lows.length) notes.push(`⚖️ Under-fed layers: ${lows.map(k => L(k).i + ' ' + L(k).n).join(', ')}. A 20-minute block each would rebalance your week.`);
-    const best = per.indexOf(Math.max(...per)); notes.push(`🏆 Best day: ${fmt(rangeDays(n)[best], { weekday: 'long', day: 'numeric', month: 'short' })} with ${dur(per[best])}.`);
-    const hit = per.filter(x => x >= S.settings.goal * 60).length;
-    notes.push(`🎯 You hit your ${S.settings.goal}h goal on ${hit} of ${n} days.`);
-    if (m.rest / tot < .05 && tot / n > 300) notes.push('😴 Almost no Rest logged. Recovery is part of the work.');
+    if (lows.length) notes.push(`⚖️ ${lows.map(k => L(k).i + ' ' + L(k).n).join(', ')} barely showed up. They’d like a word. A 20-minute block each would calm things down.`);
+    const best = per.indexOf(Math.max(...per)); notes.push(`🏆 Peak day: ${fmt(rangeDays(n)[best], { weekday: 'long', day: 'numeric', month: 'short' })} at ${dur(per[best])}. Do that again, but on purpose.`);
+    const hit = per.filter(x => x >= S.settings.goal * 60).length, pc = hit / n;
+    notes.push(`🎯 Goal hit on ${hit} of ${n} days. ${pc >= .7 ? 'Overachiever energy. Hydrate.' : pc >= .3 ? 'Solid. Room to flex.' : 'The goal is feeling a bit lonely.'}`);
+    if (m.rest / tot < .05 && tot / n > 300) notes.push('😴 Barely any Rest logged. Sleeping is not a character flaw.');
   }
-  if (tk.length) notes.push(`✅ ${tdone}/${tk.length} daily tasks finished (${Math.round(tdone / tk.length * 100)}%).${tdone / tk.length < .5 ? ' Try fewer, smaller tasks.' : ''}`);
-  if (jn / n < .4) notes.push('📓 Journaling is thin. Two lines a night compounds fast.');
-  return notes.map(x => `<div class="item" style="align-items:flex-start;font-size:14px;line-height:1.45">${x}</div>`).join('');
+  if (tk.length) notes.push(`✅ ${tdone}/${tk.length} daily tasks finished (${Math.round(tdone / tk.length * 100)}%).${tdone / tk.length < .5 ? ' Maybe plan fewer. Ambition ≠ capacity.' : ' Chef’s kiss.'}`);
+  if (jn / n < .4) notes.push('📓 The journal is gathering dust. Two lines a night is all it asks.');
+  return notes.map(x => `<div class="item" style="align-items:flex-start;font-size:14.5px;line-height:1.5">${x}</div>`).join('');
 }
 
 /* ============================================================
@@ -369,13 +423,13 @@ function coach(m, tot, per, n, tk, tdone, jn) {
 const VIEWS = { today: vToday, journal: vJournal, time: vTime, plan: vPlan, tasks: vTasks, insights: vInsights };
 function renderTabs() {
   const open = S.tasks.filter(t => t.scope === 'day' && t.key === today() && !t.done).length;
-  $('#tabs').innerHTML = TABS.map(([k, i, n]) => `<button class="tab ${ui.tab === k ? 'on' : ''}" data-a="go" data-t="${k}"><span class="i">${i}</span>${n}${k === 'tasks' && open ? `<span class="badge">${open}</span>` : ''}</button>`).join('');
+  $('#tabs').innerHTML = TABS.map(([k, n]) => `<button class="tab ${ui.tab === k ? 'on' : ''}" data-a="go" data-t="${k}"><span class="ic">${ICON[k]}</span>${n}${k === 'tasks' && open ? `<span class="badge">${open}</span>` : ''}</button>`).join('');
 }
 function render(opt = {}) {
   const v = $('#view'), y = window.scrollY;
   v.innerHTML = VIEWS[ui.tab]();
-  v.className = 'view' + (opt.dir ? (opt.dir > 0 ? ' fromR' : ' fromL') : opt.still ? ' still' : '');
-  if (opt.still) v.style.animation = 'none'; else v.style.animation = '';
+  v.className = 'view' + (opt.dir ? (opt.dir > 0 ? ' fromR' : ' fromL') : '');
+  v.style.animation = opt.still ? 'none' : '';
   window.scrollTo(0, opt.still ? y : 0);
   renderTabs();
   $$('textarea').forEach(autoGrow);
@@ -389,19 +443,19 @@ function go(t) {
 function autoGrow(t) { t.style.height = 'auto'; t.style.height = Math.max(t.scrollHeight + 2, parseInt(getComputedStyle(t).minHeight) || 0) + 'px'; }
 
 /* ============================================================
-   TIMER
+   TIMER & FORMS
    ============================================================ */
 function startTimer(name, layer) {
   if (S.timer) stopTimer(true);
   S.timer = { start: Date.now(), activity: name, layer }; save(); render({ still: true });
-  toast(`▶ Tracking ${name}`);
+  toast(`▶ ${name}. Clock’s ticking, no pressure.`);
 }
 function stopTimer(silent) {
   const t = S.timer; if (!t) return;
   const mins = Math.max(1, Math.round((Date.now() - t.start) / 60000));
   S.logs.push({ id: uid(), date: ymd(new Date(t.start)), start: t.start, mins, activity: t.activity, layer: t.layer, note: '' });
   S.timer = null; save();
-  if (!silent) { toast(`✔ Logged ${dur(mins)} to ${L(t.layer).n}`); render({ still: true }); }
+  if (!silent) { toast(`✔ ${dur(mins)} of ${L(t.layer).n} banked. Nice.`); render({ still: true }); }
 }
 function ensureActivity(name, layer) {
   const f = S.activities.find(a => a.name.toLowerCase() === name.toLowerCase());
@@ -412,53 +466,56 @@ const layerPicker = cur => `<div class="chips" id="layers">${Object.keys(LAYERS)
 const actList = () => `<datalist id="acts">${S.activities.map(a => `<option value="${esc(a.name)}">`).join('')}</datalist>`;
 
 function startForm() {
-  sheet(`<h2>Start tracking</h2><form data-form="start">${actList()}
-    <label class="f"><span>What are you doing?</span><input type="text" name="activity" list="acts" placeholder="e.g. Maths lecture 4" required autocomplete="off"></label>
-    <label class="f"><span>Layer of life</span></label>${layerPicker('study')}
-    <button class="btn block" type="submit" style="margin-top:18px">▶ Start timer</button></form>`);
+  sheet(`<h2>What are we doing?</h2><p class="lead">Name it, file it under a layer of life, start the clock.</p><form data-form="start">${actList()}
+    <label class="f"><span>Activity</span><input type="text" name="activity" list="acts" placeholder="Type literally anything you do" required autocomplete="off"></label>
+    <label class="f"><span>Which layer of life?</span></label>${layerPicker('study')}
+    <button class="btn block" type="submit" style="margin-top:20px">▶ Start the clock</button></form>`);
 }
 function logForm(id) {
   const l = id ? S.logs.find(x => x.id === id) : null;
-  sheet(`<h2>${l ? 'Edit entry' : 'Add time manually'}</h2><form data-form="log" data-id="${id || ''}">${actList()}
-    <label class="f"><span>Activity</span><input type="text" name="activity" list="acts" value="${esc(l?.activity || '')}" placeholder="e.g. Chemistry module 3" required autocomplete="off"></label>
+  sheet(`<h2>${l ? 'Edit entry' : 'Log time you forgot to track'}</h2><p class="lead">${l ? 'Fix the record. We won’t tell.' : 'No judgment. Just honest accounting.'}</p><form data-form="log" data-id="${id || ''}">${actList()}
+    <label class="f"><span>Activity</span><input type="text" name="activity" list="acts" value="${esc(l?.activity || '')}" placeholder="What did you do?" required autocomplete="off"></label>
     <label class="f"><span>Layer of life</span></label>${layerPicker(l?.layer || 'study')}
-    <div class="grid2" style="margin-top:14px"><label class="f"><span>Hours</span><input type="number" name="h" min="0" max="24" inputmode="numeric" value="${l ? Math.floor(l.mins / 60) : 1}"></label>
+    <div class="grid2" style="margin-top:16px"><label class="f"><span>Hours</span><input type="number" name="h" min="0" max="24" inputmode="numeric" value="${l ? Math.floor(l.mins / 60) : 1}"></label>
     <label class="f"><span>Minutes</span><input type="number" name="m" min="0" max="59" inputmode="numeric" value="${l ? l.mins % 60 : 0}"></label></div>
     <label class="f"><span>Date</span><input type="date" name="date" value="${l?.date || ui.logDate}"></label>
-    <label class="f"><span>Note (optional)</span><input type="text" name="note" value="${esc(l?.note || '')}" placeholder="What did you cover?"></label>
-    <button class="btn block" type="submit">${l ? 'Save changes' : 'Add entry'}</button>
+    <label class="f"><span>Note (optional)</span><input type="text" name="note" value="${esc(l?.note || '')}" placeholder="Any plot twists?"></label>
+    <button class="btn block" type="submit">${l ? 'Save changes' : 'Add it'}</button>
     ${l ? `<button class="btn danger block" type="button" data-a="delLog" data-id="${id}" style="margin-top:10px">Delete entry</button>` : ''}</form>`);
 }
 function evForm(id) {
   const e = id ? S.events.find(x => x.id === id) : null;
   const R = [['', 'No reminder'], ['0', 'At time of event'], ['10', '10 minutes before'], ['30', '30 minutes before'], ['60', '1 hour before'], ['1440', '1 day before']];
-  sheet(`<h2>${e ? 'Edit event' : 'New event'}</h2><form data-form="ev" data-id="${id || ''}">
-    <label class="f"><span>Title</span><input type="text" name="title" value="${esc(e?.title || '')}" placeholder="Chemistry exam, dentist, call mom…" required autocomplete="off"></label>
+  sheet(`<h2>${e ? 'Edit event' : 'New event'}</h2><p class="lead">${e ? 'Plans change. Allegedly.' : 'Put it in the calendar before you forget it exists.'}</p><form data-form="ev" data-id="${id || ''}">
+    <label class="f"><span>What is it?</span><input type="text" name="title" value="${esc(e?.title || '')}" placeholder="Exam, dentist, call mom…" required autocomplete="off"></label>
     <div class="grid2"><label class="f"><span>Date</span><input type="date" name="date" value="${e?.date || ui.sel}" required></label>
     <label class="f"><span>Time (optional)</span><input type="time" name="time" value="${e?.time || ''}"></label></div>
-    <label class="f"><span>Reminder</span><select name="remind">${R.map(([v, t]) => `<option value="${v}" ${String(e ? e.remind ?? '' : '10') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+    <label class="f"><span>Nag me</span><select name="remind">${R.map(([v, t]) => `<option value="${v}" ${String(e ? e.remind ?? '' : '10') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
     <label class="f"><span>Repeat</span><select name="repeat">${Object.entries(REPEATS).map(([v, t]) => `<option value="${v}" ${(e?.repeat || '') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
     <label class="f"><span>Note</span><input type="text" name="note" value="${esc(e?.note || '')}" placeholder="Optional"></label>
-    <button class="btn block" type="submit">${e ? 'Save changes' : 'Add event'}</button>
+    <button class="btn block" type="submit">${e ? 'Save changes' : 'Lock it in'}</button>
     ${e ? `<button class="btn ghost block" type="button" data-a="ics" data-id="${id}" style="margin-top:10px">📲 Add to iPhone Calendar</button>
     <button class="btn danger block" type="button" data-a="delEv" data-id="${id}" style="margin-top:10px">Delete event</button>` : ''}</form>`);
 }
+const actRow = a => `<div class="item"><span class="tag" style="--c:${L(a.layer).c}">${L(a.layer).i} ${L(a.layer).n}</span><div class="grow t ellip">${esc(a.name)}</div><button class="icon-btn" data-a="delAct" data-n="${esc(a.name)}" aria-label="Remove">✕</button></div>`;
 function settingsSheet() {
   const s = S.settings;
-  sheet(`<h2>Settings</h2>
+  sheet(`<h2>Settings</h2><p class="lead">Tweak things. Nothing here leaves your phone.</p>
     <label class="f"><span>Your name</span><input type="text" id="set-name" value="${esc(s.name)}" placeholder="What should I call you?"></label>
-    <label class="f"><span>Date of birth</span><input type="date" id="set-dob" max="${today()}" value="${esc(s.dob || '')}"></label>
+    <label class="f"><span>Birthday</span><input type="date" id="set-dob" max="${today()}" value="${esc(s.dob || '')}"></label>
     <label class="f"><span>Daily focus goal (hours)</span><input type="number" id="set-goal" min="1" max="16" step="0.5" inputmode="decimal" value="${s.goal}"></label>
-    <label class="f"><span>Weekly targets per layer (hours, blank = none)</span></label>
-    <div class="grid2" style="margin-bottom:12px">${Object.keys(LAYERS).map(k => `<label class="row" style="gap:8px"><span style="width:76px;font-size:14px">${L(k).i} ${L(k).n}</span><input type="number" min="0" max="100" step="0.5" inputmode="decimal" data-tg="${k}" value="${(s.targets || {})[k] || ''}" placeholder="0"></label>`).join('')}</div>
-    <label class="f"><span>Theme</span></label><div class="themes" id="themes">${THEMES.map(t => `<button class="theme ${s.theme === t.id ? 'on' : ''}" data-a="theme" data-id="${t.id}" style="background:${t.bg};color:${t.fg}"><b>${t.n}</b><small>${t.d}</small><div class="sw">${t.sw.map(c => `<i style="background:${c}"></i>`).join('')}</div></button>`).join('')}</div>
+    <label class="f"><span>Weekly hours per layer (blank = no pressure)</span></label>
+    <div class="grid2" style="margin-bottom:14px">${Object.keys(LAYERS).map(k => `<label class="row" style="gap:8px"><span style="width:78px;font-size:14px">${L(k).i} ${L(k).n}</span><input type="number" min="0" max="100" step="0.5" inputmode="decimal" data-tg="${k}" value="${(s.targets || {})[k] || ''}" placeholder="0"></label>`).join('')}</div>
+    <label class="f"><span>Your activities</span></label>
+    <div id="actmgr">${S.activities.length ? S.activities.map(actRow).join('') : '<div class="small mute" style="margin-bottom:8px">None yet. Create one from the Today or Time tab.</div>'}</div>
+    <label class="f" style="margin-top:18px"><span>Theme</span></label><div class="themes" id="themes">${THEMES.map(t => `<button class="theme ${s.theme === t.id ? 'on' : ''}" data-a="theme" data-id="${t.id}" style="background:${t.bg};color:${t.fg}"><b>${t.n}</b><small>${t.d}</small><div class="sw">${t.sw.map(c => `<i style="background:${c}"></i>`).join('')}</div></button>`).join('')}</div>
     <hr><label class="f"><span>Your data</span></label>
-    <div class="small mute" style="margin-bottom:10px">Stored only on this phone. ${s.lastBackup ? 'Last backup: ' + new Date(s.lastBackup).toLocaleDateString() : '<b>No backup yet</b> — export one now and then (e.g. save to Files / iCloud Drive).'}</div>
+    <div class="small mute" style="margin-bottom:12px">Lives only on this phone. ${s.lastBackup ? 'Last backup: ' + new Date(s.lastBackup).toLocaleDateString() : '<b>No backup yet.</b> Export one now and then (save to Files / iCloud Drive). Future you will be grateful.'}</div>
     <div class="grid2"><button class="btn ghost" data-a="export">⬇ Export backup</button><button class="btn ghost" data-a="import">⬆ Import backup</button></div>
     <input type="file" id="imp" accept="application/json,.json" hidden>
+    <button class="btn ghost block" data-a="tour" style="margin-top:12px">▶ Replay the intro tour</button>
     <button class="btn danger block" data-a="wipe" style="margin-top:12px">Erase everything</button>
-    <button class="btn ghost block" data-a="tour" style="margin-top:12px">▶ Replay intro tour</button>
-    <div class="small mute" style="text-align:center;margin-top:16px">Personal Growth · build v4</div>`);
+    <div class="small mute" style="text-align:center;margin-top:18px">Growth · build v5 · made with questionable amounts of coffee</div>`);
 }
 
 /* ============================================================
@@ -467,10 +524,10 @@ function settingsSheet() {
 function icsFor(list) {
   const e = s => String(s || '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n');
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
-  const out = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Personal Growth//EN', 'CALSCALE:GREGORIAN'];
+  const out = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Growth//EN', 'CALSCALE:GREGORIAN'];
   list.forEach(ev => {
     const d = ev.date.replace(/-/g, '');
-    out.push('BEGIN:VEVENT', `UID:${ev.id}@personal-growth`, `DTSTAMP:${stamp}`, `SUMMARY:${e(ev.title)}`);
+    out.push('BEGIN:VEVENT', `UID:${ev.id}@growth-app`, `DTSTAMP:${stamp}`, `SUMMARY:${e(ev.title)}`);
     if (ev.note) out.push(`DESCRIPTION:${e(ev.note)}`);
     if (ev.time) {
       const st = parse(ev.date); const [h, m] = ev.time.split(':').map(Number); st.setHours(h, m);
@@ -507,7 +564,7 @@ function checkReminders() {
     const fire = st.getTime() - (ev.time ? +ev.remind * 60000 : 0), k = ev.id + ':' + ev.remind + ':' + day + ev.time;
     if (now >= fire && now < st.getTime() + 2 * 3600000 && !S.notified[k]) {
       S.notified[k] = 1; save();
-      toast(`🔔 ${ev.title}${ev.time ? ' · ' + time12(ev.time) : ' · today'}`); if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+      toast(`🔔 ${ev.title}${ev.time ? ' · ' + time12(ev.time) : ' · today'}. Don’t be late.`); if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
       try { if (window.Notification && Notification.permission === 'granted') new Notification(ev.title, { body: ev.time ? time12(ev.time) : 'Today' }); } catch { }
     }
   }));
@@ -521,30 +578,32 @@ const A = {
   tour: () => { closeSheet(true); startOnboarding(true); },
   settings: () => settingsSheet(), closeSheet: () => closeSheet(),
   quick: t => { const a = S.activities.find(x => x.name === t.dataset.n); if (a) startTimer(a.name, a.layer); },
-  startForm, stop: () => stopTimer(), discard: () => { if (confirm('Discard this running timer without saving?')) { S.timer = null; save(); render({ still: true }); } },
+  addIdea: t => { ensureActivity(t.dataset.n, t.dataset.l); save(); render({ still: true }); toast(`Added “${t.dataset.n}”. Tap it to start the clock.`); },
+  delAct: t => { S.activities = S.activities.filter(a => a.name !== t.dataset.n); save(); t.closest('.item').remove(); render({ still: true }); toast('Activity removed. Your past logs are safe.'); },
+  startForm, stop: () => stopTimer(), discard: () => { if (confirm('Bin this running timer without saving?')) { S.timer = null; save(); render({ still: true }); } },
   logForm: t => logForm(t.dataset.id),
-  delLog: t => { if (confirm('Delete this entry?')) { S.logs = S.logs.filter(l => l.id !== t.dataset.id); save(); closeSheet(); render({ still: true }); } },
+  delLog: t => { if (confirm('Delete this entry?')) { S.logs = S.logs.filter(l => l.id !== t.dataset.id); save(); closeSheet(); render({ still: true }); toast('Gone. Like it never happened.'); } },
   ld: t => { ui.logDate = addDays(ui.logDate, +t.dataset.n); render({ dir: +t.dataset.n }); },
   jd: t => { ui.jDate = addDays(ui.jDate, +t.dataset.n); render({ dir: +t.dataset.n }); },
   jopen: t => { ui.jDate = t.dataset.d; render(); },
-  mood: t => { const j = S.journal[ui.jDate] = S.journal[ui.jDate] || {}; const i = +t.dataset.i; j.mood = j.mood === i ? null : i; save(); $$('.moods button').forEach((b, k) => b.classList.toggle('on', j.mood === k)); flashSaved(); },
+  mood: t => { const j = S.journal[ui.jDate] = S.journal[ui.jDate] || {}; const i = +t.dataset.i; j.mood = j.mood === i ? null : i; save(); $$('.moods button').forEach((b, k) => b.classList.toggle('on', j.mood === k)); $('#moodline').textContent = j.mood != null ? MOOD_LINES[j.mood] : 'Tap one. No wrong answers.'; flashSaved(); },
   sel: t => { ui.sel = t.dataset.d; ui.cal = ui.sel.slice(0, 7); render({ still: true }); },
   cm: t => { const [y, m] = ui.cal.split('-').map(Number); const d = new Date(y, m - 1 + +t.dataset.n, 1); ui.cal = `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; render({ dir: +t.dataset.n }); },
   evForm: () => evForm(), editEv: t => evForm(t.dataset.id),
   delEv: t => { if (confirm('Delete this event?')) { S.events = S.events.filter(e => e.id !== t.dataset.id); save(); closeSheet(); render({ still: true }); } },
   ics: t => { const e = S.events.find(x => x.id === t.dataset.id); if (e) shareFile(`${e.title.replace(/[^\w ]+/g, '').trim() || 'event'}.ics`, icsFor([e]), 'text/calendar'); },
-  icsAll: () => { if (!S.events.length) return toast('No events yet'); shareFile('growth-events.ics', icsFor(S.events), 'text/calendar'); },
+  icsAll: () => { if (!S.events.length) return toast('No events yet. Nothing to send.'); shareFile('growth-events.ics', icsFor(S.events), 'text/calendar'); },
   scope: t => { ui.taskScope = t.dataset.s; render({ still: true }); },
   tn: t => { const n = +t.dataset.n; if (ui.taskScope === 'day') ui.taskDate = addDays(ui.taskDate, n); else ui.taskWeek = addDays(ui.taskWeek, 7 * n); render({ dir: n }); },
-  tick: t => { const x = S.tasks.find(k => k.id === t.dataset.id); if (!x) return; x.done = !x.done; save(); if (x.done && navigator.vibrate) navigator.vibrate(8); render({ still: true }); },
+  tick: t => { const x = S.tasks.find(k => k.id === t.dataset.id); if (!x) return; x.done = !x.done; save(); if (x.done) { burst(t); toast(rnd(POP)); if (navigator.vibrate) navigator.vibrate(8); } setTimeout(() => render({ still: true }), x.done ? 350 : 0); },
   delTask: t => { S.tasks = S.tasks.filter(k => k.id !== t.dataset.id); save(); render({ still: true }); },
   editTask: t => { const x = S.tasks.find(k => k.id === t.dataset.id); const v = x && prompt('Edit task', x.text); if (v && v.trim()) { x.text = v.trim(); save(); render({ still: true }); } },
-  carry: () => { const key = ui.taskScope === 'day' ? today() : weekStart(today()); S.tasks.forEach(t => { if (t.scope === ui.taskScope && !t.done && t.key < key) t.key = key; }); save(); render({ still: true }); toast('Moved to today'); },
+  carry: () => { const key = ui.taskScope === 'day' ? today() : weekStart(today()); S.tasks.forEach(t => { if (t.scope === ui.taskScope && !t.done && t.key < key) t.key = key; }); save(); render({ still: true }); toast('Dragged over. Fresh start.'); },
   range: t => { ui.range = +t.dataset.n; render({ still: true }); },
   theme: t => { S.settings.theme = t.dataset.id; save(); applyTheme(t.dataset.id); $$('.theme').forEach(b => b.classList.toggle('on', b.dataset.id === t.dataset.id)); },
   export: async () => { S.settings.lastBackup = Date.now(); save(); await shareFile(`growth-backup-${today()}.json`, JSON.stringify(S, null, 1), 'application/json'); },
   import: () => $('#imp').click(),
-  wipe: () => { if (confirm('Erase ALL journal, time, events and tasks from this phone?') && confirm('This cannot be undone. Really erase?')) { const th = S.settings.theme; S = DEF(); S.settings.theme = th; save(); closeSheet(); render(); toast('Everything erased'); } },
+  wipe: () => { if (confirm('Erase ALL journal, time, events and tasks from this phone?') && confirm('This cannot be undone. Really erase?')) { const th = S.settings.theme; S = DEF(); S.settings.theme = th; S.migrated2 = true; save(); closeSheet(); render(); toast('Wiped. Fresh start unlocked.'); } },
 };
 function flashSaved() { const s = $('#saved'); if (!s) return; s.textContent = '✓ Saved'; s.style.opacity = 1; clearTimeout(flashSaved.t); flashSaved.t = setTimeout(() => s.style.opacity = 0, 1200); }
 
@@ -553,7 +612,6 @@ document.addEventListener('click', e => {
   if (t && A[t.dataset.a]) { e.preventDefault(); A[t.dataset.a](t, e); }
 });
 
-/* forms */
 const FORMS = {
   start: (f, d) => {
     const name = d.get('activity').trim(), layer = d.get('layer'); if (!name) return;
@@ -561,11 +619,11 @@ const FORMS = {
   },
   log: (f, d) => {
     const name = d.get('activity').trim(), layer = d.get('layer'), mins = (+d.get('h') || 0) * 60 + (+d.get('m') || 0);
-    if (!name || mins <= 0) return toast('Enter a duration');
+    if (!name || mins <= 0) return toast('Zero minutes? Math says no.');
     const n = ensureActivity(name, layer), id = f.dataset.id, date = d.get('date') || ui.logDate;
     if (id) { const l = S.logs.find(x => x.id === id); Object.assign(l, { activity: n, layer, mins, date, note: d.get('note').trim() }); }
     else S.logs.push({ id: uid(), date, start: parse(date).getTime() + 12 * 3600000, mins, activity: n, layer, note: d.get('note').trim() });
-    save(); ui.logDate = date; closeSheet(); render({ still: true }); toast(`✔ ${dur(mins)} saved`);
+    save(); ui.logDate = date; closeSheet(); render({ still: true }); toast(`✔ ${dur(mins)} added. The record is straight.`);
   },
   ev: (f, d) => {
     const o = { title: d.get('title').trim(), date: d.get('date'), time: d.get('time'), remind: d.get('remind'), repeat: d.get('repeat') || '', note: d.get('note').trim() };
@@ -574,7 +632,7 @@ const FORMS = {
     if (id) { Object.assign(S.events.find(x => x.id === id), o); Object.keys(S.notified).forEach(k => k.startsWith(id + ':') && delete S.notified[k]); }
     else S.events.push({ id: uid(), ...o });
     save(); ui.sel = o.date; ui.cal = o.date.slice(0, 7); closeSheet(); render({ still: true }); checkReminders();
-    toast(o.remind !== '' ? '🔔 Saved with reminder' : 'Event saved');
+    toast(o.remind !== '' ? '🔔 Locked in. Future you has been warned.' : 'Saved. Marked in the calendar.');
   },
   task: (f, d) => {
     const text = (d.get('text') || '').trim(); if (!text) return;
@@ -588,10 +646,9 @@ document.addEventListener('submit', e => {
   e.preventDefault(); FORMS[f.dataset.form](f, new FormData(f));
 });
 
-/* inputs */
 document.addEventListener('input', e => {
   const t = e.target;
-  if (t.dataset.j) { // journal autosave
+  if (t.dataset.j) {
     const j = S.journal[ui.jDate] = S.journal[ui.jDate] || {};
     j[t.dataset.j] = t.value; autoGrow(t); saveSoon(); flashSaved();
     if (t.dataset.j === 'text') { const w = t.value.trim(); $('#wc').textContent = (w ? w.split(/\s+/).length : 0) + ' words'; }
@@ -600,7 +657,7 @@ document.addEventListener('input', e => {
   else if (t.id === 'set-dob') { if (t.value && t.value <= today()) { S.settings.dob = t.value; saveSoon(); } }
   else if (t.id === 'set-name') { S.settings.name = t.value; saveSoon(); }
   else if (t.id === 'set-goal') { S.settings.goal = Math.max(1, +t.value || 6); saveSoon(); }
-  else if (t.name === 'activity' && t.closest('#sheet')) { // auto-pick layer for known activity
+  else if (t.name === 'activity' && t.closest('#sheet')) {
     const a = S.activities.find(x => x.name.toLowerCase() === t.value.trim().toLowerCase());
     if (a) { const r = $(`#layers input[value=${a.layer}]`); if (r) r.checked = true; }
   }
@@ -613,9 +670,9 @@ document.addEventListener('change', e => {
       const d = JSON.parse(r.result);
       if (!d || typeof d !== 'object' || !Array.isArray(d.logs) || !d.settings) throw 0;
       if (!confirm(`Replace everything on this phone with this backup?\n(${d.logs.length} time entries, ${Object.keys(d.journal || {}).length} journal days)`)) return;
-      const b = DEF(); S = Object.assign(b, d, { settings: Object.assign(b.settings, d.settings) }); save();
-      applyTheme(S.settings.theme); closeSheet(); render(); toast('✔ Backup restored');
-    } catch { toast('⚠️ That file is not a valid backup'); }
+      const b = DEF(); S = Object.assign(b, d, { settings: Object.assign(b.settings, d.settings), migrated2: true }); save();
+      applyTheme(S.settings.theme); closeSheet(); render(); toast('✔ Backup restored. Welcome back.');
+    } catch { toast('⚠️ That file isn’t a valid backup.'); }
   };
   r.readAsText(e.target.files[0]);
 });
@@ -623,7 +680,7 @@ document.addEventListener('change', e => {
 /* swipe between tabs */
 (() => {
   let x0, y0, ok = false;
-  document.addEventListener('touchstart', e => { const t = e.target; ok = !$('#sheet') && !t.closest('input,textarea,select,svg,.cal'); x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
+  document.addEventListener('touchstart', e => { const t = e.target; ok = !$('#sheet') && !$('#onb') && !t.closest('input,textarea,select,svg,.cal'); x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
   document.addEventListener('touchend', e => {
     if (!ok) return; const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0;
     if (Math.abs(dx) > 80 && Math.abs(dy) < 45) {
@@ -636,11 +693,9 @@ document.addEventListener('change', e => {
 /* ============================================================
    BOOT
    ============================================================ */
-setInterval(() => {
-  $$('[data-clock]').forEach(el => { if (S.timer) el.textContent = clockStr(Date.now() - S.timer.start); });
-}, 1000);
+setInterval(() => { $$('[data-clock]').forEach(el => { if (S.timer) el.textContent = clockStr(Date.now() - S.timer.start); }); }, 1000);
 setInterval(checkReminders, 20000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkReminders(); if (!$('#sheet') && !document.activeElement.matches?.('textarea,input')) render({ still: true }); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkReminders(); if (!$('#sheet') && !$('#onb') && !document.activeElement.matches?.('textarea,input')) render({ still: true }); } });
 
 applyTheme(S.settings.theme);
 render();
@@ -650,9 +705,9 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   const had = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register('sw.js').then(r => { r.update(); document.addEventListener('visibilitychange', () => { if (!document.hidden) r.update(); }); }).catch(() => { });
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (!had) return; // first install, nothing to refresh
+    if (!had) return;
     const typing = document.activeElement && document.activeElement.matches('input,textarea');
-    if (typing || $('#sheet') || $('#onb')) { toast('✨ Update ready — reopen the app'); return; }
+    if (typing || $('#sheet') || $('#onb')) { toast('✨ Update ready. Reopen the app.'); return; }
     location.reload();
   });
 }
