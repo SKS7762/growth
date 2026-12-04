@@ -458,7 +458,7 @@ function settingsSheet() {
     <input type="file" id="imp" accept="application/json,.json" hidden>
     <button class="btn danger block" data-a="wipe" style="margin-top:12px">Erase everything</button>
     <button class="btn ghost block" data-a="tour" style="margin-top:12px">▶ Replay intro tour</button>
-    <div class="small mute" style="text-align:center;margin-top:16px">Personal Growth · v1.0</div>`);
+    <div class="small mute" style="text-align:center;margin-top:16px">Personal Growth · build v4</div>`);
 }
 
 /* ============================================================
@@ -648,7 +648,7 @@ checkReminders();
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => { });
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   const had = !!navigator.serviceWorker.controller;
-  navigator.serviceWorker.register('sw.js').catch(() => { });
+  navigator.serviceWorker.register('sw.js').then(r => { r.update(); document.addEventListener('visibilitychange', () => { if (!document.hidden) r.update(); }); }).catch(() => { });
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!had) return; // first install, nothing to refresh
     const typing = document.activeElement && document.activeElement.matches('input,textarea');
