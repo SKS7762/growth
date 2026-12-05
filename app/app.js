@@ -56,24 +56,39 @@ const OLD_PRESETS = ['Maths lectures', 'Chemistry module', 'Gym', 'Running', 'Me
 const DEF = () => ({
   v: 2,
   settings: { theme: 'midnight', name: '', goal: 6, lastBackup: null, targets: {}, dob: '', onboarded: false },
-  journal: {}, events: [], logs: [], tasks: [], timer: null, notified: {}, activities: [],
+  journal: {}, events: [], logs: [], tasks: [], timer: null, notified: {}, activities: [], created: Date.now(),
 });
+const IDB = {
+  db: null,
+  open() { return new Promise((res, rej) => { const r = indexedDB.open('growth-db', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); },
+  async tx(mode, fn) { const db = this.db || (this.db = await this.open()); return new Promise((res, rej) => { const t = db.transaction('kv', mode); const rq = fn(t.objectStore('kv')); t.oncomplete = () => res(rq && rq.result); t.onerror = () => rej(t.error); }); },
+  put(k, v) { return this.tx('readwrite', s => s.put(v, k)).catch(() => { }); },
+  get(k) { return this.tx('readonly', s => s.get(k)).catch(() => null); },
+  del(k) { return this.tx('readwrite', s => s.delete(k)).catch(() => { }); },
+  keys() { return this.tx('readonly', s => s.getAllKeys()).catch(() => []); },
+};
+function hydrate(r) {
+  const d = DEF();
+  const s = Object.assign(d, r, { settings: Object.assign(d.settings, r.settings) });
+  if (!s.migrated2) { // one-time: drop the old preloaded activities you never used
+    const used = new Set((s.logs || []).map(l => l.activity));
+    s.activities = (s.activities || []).filter(a => !OLD_PRESETS.includes(a.name) || used.has(a.name));
+    s.migrated2 = true;
+  }
+  if (!s.created) s.created = Date.now();
+  return s;
+}
 let S = (() => {
-  try {
-    const r = JSON.parse(localStorage.getItem(KEY));
-    if (!r) return DEF();
-    const d = DEF();
-    const s = Object.assign(d, r, { settings: Object.assign(d.settings, r.settings) });
-    if (!s.migrated2) { // one-time: drop the old preloaded activities you never used
-      const used = new Set(s.logs.map(l => l.activity));
-      s.activities = (s.activities || []).filter(a => !OLD_PRESETS.includes(a.name) || used.has(a.name));
-      s.migrated2 = true;
-    }
-    return s;
-  } catch { return DEF(); }
+  try { const r = JSON.parse(localStorage.getItem(KEY)); return r ? hydrate(r) : DEF(); } catch { return DEF(); }
 })();
 let saveT;
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { toast('⚠️ Storage is full. Export a backup, stat.'); } };
+let lastSnap = 0;
+const save = () => {
+  const json = JSON.stringify(S);
+  try { localStorage.setItem(KEY, json); } catch { toast('⚠️ Storage is full. Export a backup, stat.'); }
+  IDB.put('state', json);                       // hidden second copy
+  if (Date.now() - lastSnap > 60000) { lastSnap = Date.now(); IDB.put('snap-' + today(), json); } // one rolling snapshot per day
+};
 const saveSoon = () => { clearTimeout(saveT); saveT = setTimeout(save, 350); };
 
 /* ---------- data queries ---------- */
@@ -209,17 +224,37 @@ function layerBars(m) {
 function ideasBlock() {
   return `<div class="ideas"><div class="small mute">Out of ideas? Borrow one (rename or delete anytime):</div><div class="chips">${IDEAS.map(([n, l]) => `<button class="chip dash" data-a="addIdea" data-n="${esc(n)}" data-l="${l}">${L(l).i} ${n}</button>`).join('')}</div></div>`;
 }
+const elapsed = t => (t.pausedAt || Date.now()) - t.start - (t.paused || 0);
+function backupNudge() {
+  if (!S.logs.length && !Object.keys(S.journal).length) return '';
+  const last = S.settings.lastBackup || 0, age = Date.now() - last, since = Date.now() - (S.created || Date.now());
+  if (last && age < 7 * 864e5) return '';
+  if (!last && since < 3 * 864e5) return '';
+  return `<div class="card"><div class="row"><div style="font-size:30px">📦</div><div class="grow"><b>Back up your data</b><div class="small mute">${last ? 'Last export was ' + Math.floor(age / 864e5) + ' days ago.' : 'You’ve never exported one.'} Save a copy to Files or iCloud. Future you will say thanks.</div></div><button class="btn sm" data-a="export">Export</button></div></div>`;
+}
 function timerCard() {
-  const t = S.timer;
-  if (t) return `<div class="card hero"><div class="row between"><div class="grow"><div class="small mute"><span class="pulse"></span>Clock’s ticking, no pressure</div>
-    <div class="ellip" style="font-family:var(--fh);font-size:21px;font-weight:800;margin:4px 0 10px">${L(t.layer).i} ${esc(t.activity)}</div>
-    <div class="clock" data-clock>${clockStr(Date.now() - t.start)}</div></div>
-    <div style="display:grid;gap:8px"><button class="btn" data-a="stop" style="background:rgba(0,0,0,.25);color:inherit;box-shadow:none">■ Done</button>
-    <button class="btn sm" data-a="discard" style="background:rgba(0,0,0,.12);color:inherit;box-shadow:none">Bin it</button></div></div></div>`;
-  if (!S.activities.length) return `<div class="card"><h3>Start tracking</h3><div class="empty" style="padding:6px 6px 14px"><span class="e">🌱</span><b style="color:var(--text)">No activities yet.</b><br>Name the thing you do. Pick a layer. Press go.</div>
-    <button class="btn block" data-a="startForm">＋ Create my first activity</button>${ideasBlock()}</div>`;
-  const chips = topActs(6).map(a => `<button class="chip" data-a="quick" data-n="${esc(a.name)}">${L(a.layer).i} ${esc(a.name)}</button>`).join('');
-  return `<div class="card"><h3>Start the clock <a data-a="startForm">＋ New</a></h3><div class="chips">${chips}</div></div>`;
+  const t = S.timer, tot = minsOn(today());
+  if (t) { const p = !!t.pausedAt;
+    return `<div class="card hero"><div class="small mute">${p ? '⏸ Paused. Breathe.' : '<span class="pulse"></span>Clock’s ticking, no pressure'}</div>
+      <div class="ellip" style="font-family:var(--fh);font-size:22px;font-weight:800;margin-top:8px">${L(t.layer).i} ${esc(t.activity)}</div>
+      <div class="small mute">${L(t.layer).n} · ${dur(tot)} banked today</div>
+      <div class="clock" data-clock style="margin:12px 0 16px;font-size:58px">${clockStr(elapsed(t))}</div>
+      <div class="row" style="gap:10px"><button class="btn grow" data-a="pause" style="background:rgba(0,0,0,.22);color:inherit;box-shadow:none">${p ? '▶ Resume' : '⏸ Pause'}</button><button class="btn grow" data-a="stop" style="background:rgba(0,0,0,.36);color:inherit;box-shadow:none">■ Finish</button></div>
+      <button class="link" data-a="discard" style="margin-top:12px;color:inherit;opacity:.7;font-size:13px">Bin this session</button></div>`; }
+  const rec = topActs(3);
+  return `<div class="card"><div class="row between"><div><div class="small mute">Banked today</div><div class="big" style="font-size:42px">${dur(tot)}</div></div><button class="btn" data-a="pick" style="padding:17px 28px;font-size:18px">▶ Start</button></div>
+    ${rec.length ? `<hr><div class="small mute" style="margin-bottom:8px">Jump back in</div><div class="chips">${rec.map(a => `<button class="chip" data-a="startAct" data-n="${esc(a.name)}">${L(a.layer).i} ${esc(a.name)}</button>`).join('')}</div>` : `<div class="small mute" style="margin-top:12px">Tap Start, pick a layer of life, then pick (or create) what you’re doing.</div>`}</div>`;
+}
+function actsCard(d) {
+  const per = {}, all = {};
+  S.logs.forEach(l => { all[l.activity] = (all[l.activity] || 0) + l.mins; if (l.date === d) per[l.activity] = (per[l.activity] || 0) + l.mins; });
+  const list = [...S.activities].sort((a, b) => (per[b.name] || 0) - (per[a.name] || 0) || a.name.localeCompare(b.name));
+  return `<div class="card"><h3>Your activities <a data-a="actForm">＋ New</a></h3>${list.length ? list.map(a => `<div class="item">
+    <div style="width:44px;height:44px;border-radius:calc(var(--r)*.55);display:grid;place-items:center;font-size:21px;background:color-mix(in srgb,${L(a.layer).c} 22%,transparent)">${L(a.layer).i}</div>
+    <div class="grow"><div class="t ellip">${esc(a.name)}</div><div class="small mute">${L(a.layer).n} · all-time ${dur(all[a.name] || 0)}</div></div>
+    <b style="font-family:var(--fh);font-variant-numeric:tabular-nums">${dur(per[a.name] || 0)}</b>
+    <button class="play" data-a="startAct" data-n="${esc(a.name)}" aria-label="Start ${esc(a.name)}">▶</button></div>`).join('') :
+    `<div class="empty"><span class="e">🌱</span>No activities yet. Make your first one, then tap ▶ to start the clock.</div>`}</div>`;
 }
 function targetsCard() {
   const T = S.settings.targets || {}, ks = Object.keys(LAYERS).filter(k => +T[k] > 0);
@@ -244,7 +279,7 @@ function vToday() {
       <div class="grow"><div style="font-family:var(--fh);font-weight:800;font-size:21px;line-height:1.15">${tot >= goal ? 'Goal smashed 🔥' : tot > 0 ? 'Momentum: loading' : 'Blank slate energy'}</div>
       <div class="small mute" style="margin-top:6px">${st ? `🔥 ${st}-day streak${st > 6 ? ' (unhinged, respect)' : ''}` : 'No streak yet. Start one today.'}</div>
       <div class="small mute" style="margin-top:2px">${tasks.length ? `${done}/${tasks.length} tasks tamed` : 'No tasks. Bold strategy.'}</div></div></div></div>` +
-    `<div class="quip">${quip(tot, goal)}</div>` + timerCard() + targetsCard() +
+    `<div class="quip">${quip(tot, goal)}</div>` + backupNudge() + timerCard() + targetsCard() +
     `<div class="card"><h3>Today’s layers <a data-a="go" data-t="insights">Stats</a></h3>${layerBars(layerMins(d, d))}</div>` +
     `<div class="card"><h3>To-do today <a data-a="go" data-t="tasks">Open</a></h3>${open.length ? open.map(t => `<div class="item task"><button class="check" data-a="tick" data-id="${t.id}">✓</button><div class="t grow">${esc(t.text)}</div></div>`).join('') :
       `<div class="empty" style="padding:12px"><span class="e">${tasks.length ? '🎉' : '🫥'}</span>${tasks.length ? 'Everything done. Go touch grass.' : 'Nothing planned. Add one tiny task?'}</div>`}
@@ -291,7 +326,7 @@ function jList() {
 
 function vTime() {
   const d = ui.logDate, logs = logsOn(d), tot = minsOn(d);
-  return head('Time', pick(SUBS.time, 1)) + timerCard() +
+  return head('Time', pick(SUBS.time, 1)) + timerCard() + actsCard(ui.logDate) +
     `<div class="row between" style="margin:4px 0 14px"><button class="icon-btn" data-a="ld" data-n="-1">‹</button>
       <div style="text-align:center"><b style="font-family:var(--fh);font-size:18px">${niceDate(d)}</b><div class="small mute">${dur(tot)} on the books</div></div><button class="icon-btn" data-a="ld" data-n="1">›</button></div>
     <div class="card"><h3>By layer</h3>${layerBars(layerMins(d, d))}</div>
@@ -367,6 +402,7 @@ function vInsights() {
     <div class="card"><h3>Hours per day</h3>${tot ? barChart(days, goal) : `<div class="empty"><span class="e">📉</span>Not enough data to judge you yet.<br>Give it a day.</div>`}</div>
     <div class="card"><h3>Life layers</h3>${tot ? `<div class="row" style="gap:18px;align-items:flex-start">${donut(m, tot)}<div class="grow">${Object.keys(LAYERS).map(k => `<div class="row small" style="margin:7px 0"><i style="width:10px;height:10px;border-radius:50%;background:${L(k).c};flex:none"></i><span class="grow">${L(k).n}</span><b>${hrs(m[k])}</b><span class="mute" style="width:38px;text-align:right">${Math.round(m[k] / tot * 100)}%</span></div>`).join('')}</div></div>` : `<div class="empty"><span class="e">🍩</span>The donut chart is hungry for data.</div>`}</div>
     ${topA.length ? `<div class="card"><h3>Your greatest hits</h3>${topA.map(([k, v]) => `<div class="lrow"><div class="n" style="width:120px">${L(v.layer).i} <span class="ellip">${esc(k)}</span></div><div class="bar" style="--c:${L(v.layer).c}"><i style="width:${v.m / topA[0][1].m * 100}%"></i></div><div class="v">${dur(v.m)}</div></div>`).join('')}</div>` : ''}
+    <div class="card"><h3>Consistency · last 12 weeks</h3>${heatmap()}</div>
     <div class="card"><h3>Mind & habits</h3><div class="grid2"><div><div class="big" style="font-size:28px">🔥 ${streak()}</div><div class="small mute">day streak</div></div>
       <div><div class="big" style="font-size:28px">${jn}/${n}</div><div class="small mute">days journaled</div></div>
       <div style="margin-top:10px"><div class="big" style="font-size:28px">${tk.length ? Math.round(tdone / tk.length * 100) + '%' : '—'}</div><div class="small mute">tasks tamed</div></div>
@@ -374,6 +410,15 @@ function vInsights() {
       ${mv.length > 1 ? `<hr>${moodLine(moods)}` : ''}</div>
     ${S.settings.dob ? `<div class="card"><h3>🌍 Life so far</h3><div class="grid2"><div><div class="big" style="font-size:28px">${Math.floor((Date.now() - parse(S.settings.dob)) / 864e5).toLocaleString()}</div><div class="small mute">days on this planet</div></div><div><div class="big" style="font-size:28px">${Math.floor((Date.now() - parse(S.settings.dob)) / 6048e5).toLocaleString()}</div><div class="small mute">weeks of main-character time</div></div></div></div>` : ''}
     <div class="card"><h3>🧭 Honest coach notes</h3>${coach(m, tot, per, n, tk, tdone, jn)}</div>`;
+}
+function heatmap() {
+  const end = addDays(weekStart(today()), 6), start = addDays(end, -83), goal = S.settings.goal * 60;
+  let cells = '';
+  for (let i = 0; i < 84; i++) {
+    const d = addDays(start, i), m = d > today() ? -1 : minsOn(d), lv = m < 0 ? -1 : m === 0 ? 0 : m < goal * .34 ? 1 : m < goal * .67 ? 2 : m < goal ? 3 : 4;
+    cells += `<i class="h${lv}" title="${d}: ${m > 0 ? dur(m) : 'nothing'}"></i>`;
+  }
+  return `<div class="heat">${cells}</div><div class="small mute" style="margin-top:10px;display:flex;justify-content:space-between"><span>Darker = closer to your ${S.settings.goal}h goal</span><span>${S.logs.length ? Object.keys(S.logs.reduce((o, l) => (o[l.date] = 1, o), {})).length : 0} days logged ever</span></div>`;
 }
 function barChart(days, goal) {
   const W = 340, H = 140, pb = 18, n = days.length, bw = W / n;
@@ -447,15 +492,23 @@ function autoGrow(t) { t.style.height = 'auto'; t.style.height = Math.max(t.scro
    ============================================================ */
 function startTimer(name, layer) {
   if (S.timer) stopTimer(true);
-  S.timer = { start: Date.now(), activity: name, layer }; save(); render({ still: true });
+  S.timer = { start: Date.now(), activity: name, layer, paused: 0, pausedAt: null }; save(); render({ still: true });
   toast(`▶ ${name}. Clock’s ticking, no pressure.`);
 }
 function stopTimer(silent) {
   const t = S.timer; if (!t) return;
-  const mins = Math.max(1, Math.round((Date.now() - t.start) / 60000));
+  const ms = elapsed(t);
+  if (ms < 30000) { S.timer = null; save(); if (!silent) { toast('Under 30 seconds. Too short to count, so I binned it.'); render({ still: true }); } return; }
+  const mins = Math.max(1, Math.round(ms / 60000));
   S.logs.push({ id: uid(), date: ymd(new Date(t.start)), start: t.start, mins, activity: t.activity, layer: t.layer, note: '' });
   S.timer = null; save();
   if (!silent) { toast(`✔ ${dur(mins)} of ${L(t.layer).n} banked. Nice.`); render({ still: true }); }
+}
+function pauseTimer() {
+  const t = S.timer; if (!t) return;
+  if (t.pausedAt) { t.paused = (t.paused || 0) + (Date.now() - t.pausedAt); t.pausedAt = null; toast('▶ Back at it.'); }
+  else { t.pausedAt = Date.now(); toast('⏸ Paused. The clock waits for you.'); }
+  save(); render({ still: true });
 }
 function ensureActivity(name, layer) {
   const f = S.activities.find(a => a.name.toLowerCase() === name.toLowerCase());
@@ -465,11 +518,28 @@ function ensureActivity(name, layer) {
 const layerPicker = cur => `<div class="chips" id="layers">${Object.keys(LAYERS).map(k => `<label class="pick lay" style="--c:${L(k).c}"><input type="radio" name="layer" value="${k}" ${k === cur ? 'checked' : ''}><span>${L(k).i} ${L(k).n}</span></label>`).join('')}</div>`;
 const actList = () => `<datalist id="acts">${S.activities.map(a => `<option value="${esc(a.name)}">`).join('')}</datalist>`;
 
-function startForm() {
-  sheet(`<h2>What are we doing?</h2><p class="lead">Name it, file it under a layer of life, start the clock.</p><form data-form="start">${actList()}
-    <label class="f"><span>Activity</span><input type="text" name="activity" list="acts" placeholder="Type literally anything you do" required autocomplete="off"></label>
-    <label class="f"><span>Which layer of life?</span></label>${layerPicker('study')}
-    <button class="btn block" type="submit" style="margin-top:20px">▶ Start the clock</button></form>`);
+function layerTiles() {
+  const d = today(), m = layerMins(d, d);
+  return `<div class="tiles">${Object.keys(LAYERS).map(k => { const n = S.activities.filter(a => a.layer === k).length;
+    return `<button class="tile" style="--c:${L(k).c}" data-a="pickLayer" data-l="${k}"><span class="ti">${L(k).i}</span><b>${L(k).n}</b><small>${m[k] ? dur(m[k]) + ' today' : n ? n + (n > 1 ? ' activities' : ' activity') : 'nothing yet'}</small></button>`; }).join('')}</div>`;
+}
+function startForm() { sheet(`<h2>What are we up to?</h2><p class="lead">Pick a layer of life first. Then pick what you’re actually doing.</p>${layerTiles()}`); }
+function pickerLayer(k) {
+  const sb = $('#sheet .sb'); if (!sb) return;
+  const d = today(), per = {}; S.logs.forEach(l => { if (l.date === d) per[l.activity] = (per[l.activity] || 0) + l.mins; });
+  const acts = S.activities.filter(a => a.layer === k);
+  sb.innerHTML = `<button class="link" data-a="pickBack" style="margin-bottom:4px">‹ All layers</button><h2>${L(k).i} ${L(k).n}</h2><p class="lead">Tap one to start the clock.</p>
+    ${acts.length ? acts.map(a => `<button class="pickrow" style="--c:${L(k).c}" data-a="startAct" data-n="${esc(a.name)}"><span class="grow t ellip">${esc(a.name)}</span><span class="small mute">${per[a.name] ? dur(per[a.name]) + ' today' : ''}</span><span class="go">▶</span></button>`).join('') :
+      `<div class="empty" style="padding:14px"><span class="e">🌱</span>No ${L(k).n} activities yet. Make the first one below.</div>`}
+    <form data-form="pickNew" data-l="${k}" class="add" style="margin-top:16px"><input type="text" name="activity" placeholder="＋ New ${L(k).n} activity" autocomplete="off" required><button class="btn" type="submit">Start</button></form>`;
+  sb.scrollTop = 0;
+}
+function actForm(layer) {
+  sheet(`<h2>New activity</h2><p class="lead">Name the thing, pick its layer. It shows up in your lists forever (or until you delete it).</p><form data-form="newact">
+    <label class="f"><span>Activity name</span><input type="text" name="activity" placeholder="Organic chem, Pilates, Guitar…" required autocomplete="off"></label>
+    <label class="f"><span>Which layer of life?</span></label>${layerPicker(layer || 'study')}
+    <button class="btn block" type="submit" name="go" value="start" style="margin-top:20px">Create & start the clock</button>
+    <button class="btn ghost block" type="submit" name="go" value="save" style="margin-top:10px">Just create it</button></form>`);
 }
 function logForm(id) {
   const l = id ? S.logs.find(x => x.id === id) : null;
@@ -498,9 +568,16 @@ function evForm(id) {
     <button class="btn danger block" type="button" data-a="delEv" data-id="${id}" style="margin-top:10px">Delete event</button>` : ''}</form>`);
 }
 const actRow = a => `<div class="item"><span class="tag" style="--c:${L(a.layer).c}">${L(a.layer).i} ${L(a.layer).n}</span><div class="grow t ellip">${esc(a.name)}</div><button class="icon-btn" data-a="delAct" data-n="${esc(a.name)}" aria-label="Remove">✕</button></div>`;
+async function fillSafety(w) {
+  const per = navigator.storage && navigator.storage.persisted ? await navigator.storage.persisted().catch(() => false) : false;
+  const keys = (await IDB.keys()).filter(k => String(k).startsWith('snap-')).sort().reverse().slice(0, 7);
+  const p = $('#persist', w), sn = $('#snaps', w); if (!p) return;
+  p.innerHTML = `Everything is saved <b>twice</b> on this phone (main storage + a hidden second copy), plus a daily snapshot kept for 30 days. Storage protection: <b>${per ? 'locked in 🔒' : 'standard (iOS rarely clears it)'}</b>. For true forever, export a backup to Files/iCloud.`;
+  sn.innerHTML = keys.length ? `<div class="small mute" style="margin-bottom:6px">Time machine — restore a daily snapshot:</div><div class="chips">${keys.map(k => `<button class="chip" data-a="snap" data-k="${k}">↶ ${fmt(String(k).slice(5), { day: 'numeric', month: 'short' })}</button>`).join('')}</div>` : '';
+}
 function settingsSheet() {
   const s = S.settings;
-  sheet(`<h2>Settings</h2><p class="lead">Tweak things. Nothing here leaves your phone.</p>
+  fillSafety(sheet(`<h2>Settings</h2><p class="lead">Tweak things. Nothing here leaves your phone.</p>
     <label class="f"><span>Your name</span><input type="text" id="set-name" value="${esc(s.name)}" placeholder="What should I call you?"></label>
     <label class="f"><span>Birthday</span><input type="date" id="set-dob" max="${today()}" value="${esc(s.dob || '')}"></label>
     <label class="f"><span>Daily focus goal (hours)</span><input type="number" id="set-goal" min="1" max="16" step="0.5" inputmode="decimal" value="${s.goal}"></label>
@@ -509,13 +586,16 @@ function settingsSheet() {
     <label class="f"><span>Your activities</span></label>
     <div id="actmgr">${S.activities.length ? S.activities.map(actRow).join('') : '<div class="small mute" style="margin-bottom:8px">None yet. Create one from the Today or Time tab.</div>'}</div>
     <label class="f" style="margin-top:18px"><span>Theme</span></label><div class="themes" id="themes">${THEMES.map(t => `<button class="theme ${s.theme === t.id ? 'on' : ''}" data-a="theme" data-id="${t.id}" style="background:${t.bg};color:${t.fg}"><b>${t.n}</b><small>${t.d}</small><div class="sw">${t.sw.map(c => `<i style="background:${c}"></i>`).join('')}</div></button>`).join('')}</div>
-    <hr><label class="f"><span>Your data</span></label>
+    <hr><label class="f"><span>Safety net</span></label>
+    <div class="small mute" id="persist" style="margin-bottom:10px">Checking…</div>
+    <div id="snaps"></div>
+    <label class="f" style="margin-top:14px"><span>Your data</span></label>
     <div class="small mute" style="margin-bottom:12px">Lives only on this phone. ${s.lastBackup ? 'Last backup: ' + new Date(s.lastBackup).toLocaleDateString() : '<b>No backup yet.</b> Export one now and then (save to Files / iCloud Drive). Future you will be grateful.'}</div>
     <div class="grid2"><button class="btn ghost" data-a="export">⬇ Export backup</button><button class="btn ghost" data-a="import">⬆ Import backup</button></div>
     <input type="file" id="imp" accept="application/json,.json" hidden>
     <button class="btn ghost block" data-a="tour" style="margin-top:12px">▶ Replay the intro tour</button>
     <button class="btn danger block" data-a="wipe" style="margin-top:12px">Erase everything</button>
-    <div class="small mute" style="text-align:center;margin-top:18px">Growth · build v5 · made with questionable amounts of coffee</div>`);
+    <div class="small mute" style="text-align:center;margin-top:18px">Growth · build v6 · made with questionable amounts of coffee</div>`));
 }
 
 /* ============================================================
@@ -580,7 +660,12 @@ const A = {
   quick: t => { const a = S.activities.find(x => x.name === t.dataset.n); if (a) startTimer(a.name, a.layer); },
   addIdea: t => { ensureActivity(t.dataset.n, t.dataset.l); save(); render({ still: true }); toast(`Added “${t.dataset.n}”. Tap it to start the clock.`); },
   delAct: t => { S.activities = S.activities.filter(a => a.name !== t.dataset.n); save(); t.closest('.item').remove(); render({ still: true }); toast('Activity removed. Your past logs are safe.'); },
-  startForm, stop: () => stopTimer(), discard: () => { if (confirm('Bin this running timer without saving?')) { S.timer = null; save(); render({ still: true }); } },
+  pick: () => startForm(), startForm: () => startForm(),
+  pickLayer: t => pickerLayer(t.dataset.l), pickBack: () => { const sb = $('#sheet .sb'); if (sb) sb.innerHTML = `<h2>What are we up to?</h2><p class="lead">Pick a layer of life first. Then pick what you’re actually doing.</p>${layerTiles()}`; },
+  startAct: t => { const a = S.activities.find(x => x.name === t.dataset.n); if (a) { closeSheet(); startTimer(a.name, a.layer); } },
+  actForm: () => actForm(), pause: () => pauseTimer(),
+  snap: async t => { const raw = await IDB.get(t.dataset.k); if (!raw) return toast('Snapshot not found.'); if (!confirm('Restore your data to the snapshot from ' + t.dataset.k.slice(5) + '? Current data will be replaced.')) return; S = hydrate(JSON.parse(raw)); save(); closeSheet(); render(); toast('⏪ Time travel complete.'); },
+  stop: () => stopTimer(), discard: () => { if (confirm('Bin this running timer without saving?')) { S.timer = null; save(); render({ still: true }); } },
   logForm: t => logForm(t.dataset.id),
   delLog: t => { if (confirm('Delete this entry?')) { S.logs = S.logs.filter(l => l.id !== t.dataset.id); save(); closeSheet(); render({ still: true }); toast('Gone. Like it never happened.'); } },
   ld: t => { ui.logDate = addDays(ui.logDate, +t.dataset.n); render({ dir: +t.dataset.n }); },
@@ -617,6 +702,17 @@ const FORMS = {
     const name = d.get('activity').trim(), layer = d.get('layer'); if (!name) return;
     const n = ensureActivity(name, layer); closeSheet(); startTimer(n, layer);
   },
+  pickNew: (f, d) => {
+    const name = d.get('activity').trim(), layer = f.dataset.l; if (!name) return;
+    const ex = S.activities.find(a => a.name.toLowerCase() === name.toLowerCase());
+    const a = ex || { name, layer }; if (!ex) { S.activities.push(a); save(); }
+    closeSheet(); startTimer(a.name, a.layer);
+  },
+  newact: (f, d, sub) => {
+    const name = d.get('activity').trim(), layer = d.get('layer'); if (!name) return;
+    const n = ensureActivity(name, layer); save(); closeSheet();
+    if (sub && sub.value === 'start') startTimer(n, layer); else { render({ still: true }); toast(`Created “${n}”. Tap ▶ whenever.`); }
+  },
   log: (f, d) => {
     const name = d.get('activity').trim(), layer = d.get('layer'), mins = (+d.get('h') || 0) * 60 + (+d.get('m') || 0);
     if (!name || mins <= 0) return toast('Zero minutes? Math says no.');
@@ -643,7 +739,7 @@ const FORMS = {
 };
 document.addEventListener('submit', e => {
   const f = e.target.closest('form[data-form]'); if (!f) return;
-  e.preventDefault(); FORMS[f.dataset.form](f, new FormData(f));
+  e.preventDefault(); FORMS[f.dataset.form](f, new FormData(f), e.submitter);
 });
 
 document.addEventListener('input', e => {
@@ -693,13 +789,20 @@ document.addEventListener('change', e => {
 /* ============================================================
    BOOT
    ============================================================ */
-setInterval(() => { $$('[data-clock]').forEach(el => { if (S.timer) el.textContent = clockStr(Date.now() - S.timer.start); }); }, 1000);
+setInterval(() => { $$('[data-clock]').forEach(el => { if (S.timer) el.textContent = clockStr(elapsed(S.timer)); }); }, 1000);
 setInterval(checkReminders, 20000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkReminders(); if (!$('#sheet') && !$('#onb') && !document.activeElement.matches?.('textarea,input')) render({ still: true }); } });
 
 applyTheme(S.settings.theme);
 render();
 checkReminders();
+(async () => {
+  try {
+    if (!localStorage.getItem(KEY)) { const raw = await IDB.get('state'); if (raw) { S = hydrate(JSON.parse(raw)); save(); applyTheme(S.settings.theme); const ob = $('#onb'); if (ob && S.settings.onboarded) { ob.remove(); document.body.classList.remove('lock'); } render(); toast('🛟 Your data was recovered from the hidden backup copy.'); } }
+    const ks = (await IDB.keys()).filter(k => String(k).startsWith('snap-')).sort(); for (const k of ks.slice(0, -30)) IDB.del(k);
+    if (localStorage.getItem(KEY)) IDB.put('state', localStorage.getItem(KEY));
+  } catch { }
+})();
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => { });
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   const had = !!navigator.serviceWorker.controller;

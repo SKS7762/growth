@@ -183,3 +183,17 @@ svg text{fill:var(--mute);font-size:10px;font-family:var(--font)}
 hr{border:0;border-top:1px solid var(--line);margin:16px 0}
 .ideas{margin-top:12px}.ideas .small{margin-bottom:8px}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* ===== v6: YPT-style tracking ===== */
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:4px}
+.tile{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:16px;min-height:108px;border-radius:var(--r);text-align:left;position:relative;overflow:hidden;
+  background:linear-gradient(150deg,color-mix(in srgb,var(--c) 30%,var(--card)),color-mix(in srgb,var(--c) 10%,var(--card)));border:1px solid color-mix(in srgb,var(--c) 40%,transparent);transition:transform .3s var(--spring)}
+.tile:active{transform:scale(.94)}.tile .ti{font-size:30px;margin-bottom:6px}.tile b{font-family:var(--fh);font-size:18px}.tile small{color:var(--mute);font-size:12px}
+.pickrow{display:flex;align-items:center;gap:12px;width:100%;padding:15px 16px;margin-bottom:10px;border-radius:calc(var(--r) * .8);background:rgba(var(--ink),.06);border:1px solid var(--line);text-align:left;font-weight:700;transition:transform .25s var(--spring)}
+.pickrow:active{transform:scale(.97)}.pickrow .go{width:34px;height:34px;border-radius:50%;background:var(--c);color:#161616;display:grid;place-items:center;font-size:13px;flex:none}
+.play{width:40px;height:40px;border-radius:50%;background:var(--acc);color:var(--acc-t);display:grid;place-items:center;font-size:14px;flex:none;padding-left:2px;box-shadow:0 8px 18px -8px var(--acc);transition:transform .25s var(--spring)}
+.play:active{transform:scale(.85)}
+.heat{display:grid;grid-auto-flow:column;grid-template-rows:repeat(7,1fr);gap:4px}
+.heat i{aspect-ratio:1;border-radius:5px;background:rgba(var(--ink),.07)}
+.heat i.h-1{opacity:.2}.heat i.h1{background:color-mix(in srgb,var(--acc) 30%,transparent)}.heat i.h2{background:color-mix(in srgb,var(--acc) 55%,transparent)}
+.heat i.h3{background:color-mix(in srgb,var(--acc) 80%,transparent)}.heat i.h4{background:var(--acc);box-shadow:0 0 10px -2px var(--acc)}
