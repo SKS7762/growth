@@ -148,22 +148,69 @@ async function syncReminders(force) {
   if (list.length) { const r = await sb('/rest/v1/reminders?on_conflict=user_id,id', { method: 'POST', body: list, headers: { Prefer: 'resolution=merge-duplicates,return=minimal' } }); if (!r.ok) throw new Error('reminders ' + r.status); }
   sy.remSig = sig; sy.remAt = nowMs; save(true);
 }
-async function enablePush() {
-  if (!AUTH) return toast('Sign in first. Reminders ride on your account.');
-  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !window.Notification) return toast('Open the app from its Home Screen icon (iPhone iOS 16.4+) to enable ringing reminders.');
-  const perm = await Notification.requestPermission();            // must be the first await (needs a tap)
-  if (perm !== 'granted') return toast('Notifications are blocked. iPhone Settings → Notifications → Growth → Allow.');
+async function enablePushCore() {
+  if (!AUTH) return { ok: false, msg: 'Sign in first. Reminders ride on your account.' };
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !window.Notification) return { ok: false, msg: 'This screen can’t do push. Open Growth from its Home Screen icon (iPhone iOS 16.4 or later), not from Safari.' };
+  let perm; try { perm = await Notification.requestPermission(); } catch (e) { return { ok: false, msg: 'Permission request failed: ' + (e.message || e) }; }   // first await: must stay inside the tap
+  if (perm !== 'granted') return { ok: false, msg: perm === 'denied' ? 'Notifications are blocked. iPhone Settings → Notifications → Growth → turn Allow Notifications ON.' : 'You dismissed the popup. Tap the button again and choose Allow.' };
   try {
     const reg = await navigator.serviceWorker.ready;
     const pk = (await (await fetch(SB.url + '/functions/v1/send-reminders?public=1')).json()).key;
+    if (!pk) throw new Error('server returned no push key');
     let sub = await reg.pushManager.getSubscription();
     if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u(pk) });
     const r = await sb('/rest/v1/push_subs?on_conflict=user_id,endpoint', { method: 'POST', body: { user_id: AUTH.user.id, endpoint: sub.endpoint, sub: sub.toJSON() }, headers: { Prefer: 'resolution=merge-duplicates,return=minimal' } });
-    if (!r.ok) throw new Error('could not save subscription (' + r.status + ')');
-    S.settings.pushOn = true; save(); syncReminders(true).catch(() => { }); updateCloudUI(); render({ still: true });
-    toast('🔔 Ringing reminders are ON. Try the test ring.');
-  } catch (e) { toast('⚠️ Could not enable: ' + (e.message || e)); }
+    if (!r.ok) throw new Error('could not save your phone to the server (HTTP ' + r.status + ')');
+    S.settings.pushOn = true; save(); syncReminders(true).catch(() => { });
+    return { ok: true, msg: '🔔 Ringing reminders are ON for this phone.' };
+  } catch (e) { return { ok: false, msg: (e.name ? e.name + ': ' : '') + (e.message || e) }; }
 }
+async function enablePush() {
+  const r = await enablePushCore(); toast(r.ok ? r.msg + ' Try the test ring.' : '⚠️ ' + r.msg);
+  updateCloudUI(); if (!$('#sheet')) render({ still: true });
+}
+
+/* ---------- Notification Doctor ---------- */
+async function doctorChecks() {
+  const out = [], add = (t, ok, fix) => out.push({ t, ok, fix });
+  const ua = navigator.userAgent, m = ua.match(/OS (\d+)[_.](\d+)/), ios = /iPhone|iPad/.test(ua) ? (m ? [+m[1], +m[2]] : null) : null;
+  const standalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+  add('Opened from the Home Screen icon', standalone, 'You are in Safari. Close it, then open Growth from the icon on your Home Screen (Share → Add to Home Screen if you never added it).');
+  add('iOS version ' + (ios ? ios[0] + '.' + ios[1] : '(not an iPhone)') + ' (needs 16.4+)', !ios || ios[0] > 16 || (ios[0] === 16 && ios[1] >= 4), 'Update iOS: Settings → General → Software Update.');
+  add('Notifications supported here', !!(window.Notification && 'PushManager' in window && 'serviceWorker' in navigator), 'Not available in this view. It only works from the Home Screen icon on iOS 16.4+.');
+  add('Signed in to your account', !!AUTH, 'Settings → Cloud account → sign in.');
+  const perm = window.Notification ? Notification.permission : 'unsupported';
+  add('Permission: ' + perm, perm === 'granted', perm === 'denied' ? 'iPhone Settings → Notifications → Growth → Allow Notifications ON. Then tap Re-check.' : 'Tap “Turn on now” below and choose Allow when iOS asks.');
+  let reg = null, sub = null;
+  try { reg = await navigator.serviceWorker.getRegistration(); } catch { }
+  add('Background worker running', !!(reg && reg.active), 'Close the app fully, reopen it online, wait 10 seconds, then Re-check.');
+  try { sub = reg && await reg.pushManager.getSubscription(); } catch { }
+  add('This phone has a push address', !!sub, 'Tap “Turn on now” below.');
+  let srv = false;
+  try { if (AUTH && sub) { const r = await sb('/rest/v1/push_subs?select=endpoint'); const d = r.ok ? await r.json() : []; srv = d.some(x => x.endpoint === sub.endpoint); } } catch { }
+  add('Server knows this phone', srv, 'Tap “Turn on now” below.');
+  return out;
+}
+async function doctorSheet() {
+  sheet(`<h2>Notification Doctor</h2><p class="lead">Checking everything that has to be true for ringing reminders…</p><div id="docrows"><div class="empty" style="padding:14px">Running checks…</div></div>
+    <div id="docmsg" class="small" style="margin:12px 0;min-height:20px"></div>
+    <button class="btn block" data-a="docFix">🔔 Turn on now</button>
+    <div class="grid2" style="margin-top:10px"><button class="btn ghost" data-a="docTest">Send test ring</button><button class="btn ghost" data-a="docRecheck">Re-check</button></div>`);
+  await docRender();
+}
+async function docRender() {
+  const el = $('#docrows'); if (!el) return;
+  const c = await doctorChecks(), bad = c.find(x => !x.ok);
+  el.innerHTML = c.map(x => `<div class="item"><div style="font-size:20px;width:26px">${x.ok ? '✅' : '❌'}</div><div class="grow"><div class="t">${esc(x.t)}</div>${x.ok ? '' : `<div class="small mute">${esc(x.fix)}</div>`}</div></div>`).join('');
+  const m = $('#docmsg'); if (m && !m.dataset.k) m.innerHTML = bad ? '👉 <b>Next:</b> ' + esc(bad.fix) : '🎉 Everything checks out. Tap <b>Send test ring</b>, lock your phone, and wait up to a minute.';
+  if (m) delete m.dataset.k;
+}
+Object.assign(A, {
+  doctor: () => doctorSheet(), docRecheck: () => docRender(),
+  docFix: async () => { const m = $('#docmsg'); m.dataset.k = 1; m.textContent = 'Working…'; const r = await enablePushCore(); m.dataset.k = 1; m.innerHTML = (r.ok ? '✅ ' : '⚠️ ') + esc(r.msg); await docRender(); m.dataset.k = 1; m.innerHTML = (r.ok ? '✅ ' : '⚠️ ') + esc(r.msg); },
+  docTest: async () => { const m = $('#docmsg'); m.dataset.k = 1; await testPush(); m.dataset.k = 1; m.innerHTML = '⏱ Test queued. Lock your phone now. It should ring within a minute.'; },
+});
+
 async function testPush() {
   if (!AUTH) return toast('Sign in first.');
   if (!S.settings.pushOn) return toast('Step 1: tap “Turn on ringing reminders” and Allow. Then the test.');

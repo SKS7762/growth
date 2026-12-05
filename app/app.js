@@ -364,6 +364,7 @@ function vPlan() {
     ${up.length ? `<div class="card"><h3>After that</h3>${up.map(evRow(true)).join('')}</div>` : ''}
     <div class="card"><h3>🔔 Reminders that actually ring</h3><div class="small mute" style="margin-bottom:12px">${authed() ? (S.settings.pushOn ? 'Ringing reminders are ON for this phone. They arrive with the app closed and the phone locked.' : 'Turn this on and your phone gets a real notification at reminder time, even with the app closed.') : 'Sign in to turn on reminders that ring while your phone is locked. (Apple doesn’t let web apps ring on their own, so the cloud does it for us.)'}</div>
       ${authed() ? `<button class="btn block" data-a="enablePush">${S.settings.pushOn ? '🔔 Re-check permission' : '🔔 Turn on ringing reminders'}</button><button class="btn ghost block" data-a="testPush" style="margin-top:10px">Send a test ring</button>` : `<button class="btn block" data-a="account">Sign in / Create account</button>`}
+      ${authed() ? '<button class="btn ghost block" data-a="doctor" style="margin-top:10px">🩺 Notification Doctor (fixes problems)</button>' : ''}
       <button class="btn ghost block" data-a="icsAll" style="margin-top:10px">Also send to iPhone Calendar</button></div>`;
 }
 
@@ -602,6 +603,7 @@ function settingsSheet() {
     <div id="cloudstat" class="small mute" style="margin-bottom:10px"></div>
     ${authed() ? `<div class="grid2"><button class="btn ghost" data-a="syncNow">☁️ Sync now</button><button class="btn ghost" data-a="signOut">Sign out</button></div>
     <div class="grid2" style="margin-top:10px"><button class="btn ghost" data-a="enablePush">${S.settings.pushOn ? '🔔 Reminders ON' : '🔔 Enable ringing reminders'}</button><button class="btn ghost" data-a="testPush">Send a test ring</button></div>
+    <button class="btn ghost block" data-a="doctor" style="margin-top:10px">🩺 Notification Doctor</button>
     <label class="f" style="margin-top:14px"><span>Running timer on your lock screen</span></label>
     <button class="btn ghost block" data-a="timerNotif">Timer notifications: ${S.settings.timerNotif === false ? 'OFF' : 'ON'}</button>
     <label class="f" style="margin-top:10px"><span>Check-in nudge while a timer runs</span><select id="set-tcheck">${[[0, 'Never'], [30, 'Every 30 min'], [60, 'Every 60 min'], [90, 'Every 90 min']].map(([v, t]) => `<option value="${v}" ${(S.settings.timerCheck == null ? 60 : S.settings.timerCheck) === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>` : `<div class="small mute" style="margin-bottom:10px">Not signed in. Your data lives only on this phone.</div><button class="btn block" data-a="account">☁️ Create account / Sign in</button>`}
@@ -614,7 +616,7 @@ function settingsSheet() {
     <input type="file" id="imp" accept="application/json,.json" hidden>
     <button class="btn ghost block" data-a="tour" style="margin-top:12px">▶ Replay the intro tour</button>
     <button class="btn danger block" data-a="wipe" style="margin-top:12px">Erase everything</button>
-    <div class="small mute" style="text-align:center;margin-top:18px">Growth · build v7 · made with questionable amounts of coffee</div>`));
+    <div class="small mute" style="text-align:center;margin-top:18px">Growth · build v9 · made with questionable amounts of coffee</div>`));
 }
 
 /* ============================================================
