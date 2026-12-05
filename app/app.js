@@ -56,7 +56,7 @@ const OLD_PRESETS = ['Maths lectures', 'Chemistry module', 'Gym', 'Running', 'Me
 const DEF = () => ({
   v: 2,
   settings: { theme: 'midnight', name: '', goal: 6, lastBackup: null, targets: {}, dob: '', onboarded: false },
-  journal: {}, events: [], logs: [], tasks: [], timer: null, notified: {}, activities: [], created: Date.now(), sync: { h: {}, u: {}, d: {}, rev: 0, last: 0, backupDay: '', uid: '' },
+  journal: {}, events: [], logs: [], tasks: [], timer: null, notified: {}, activities: [], trash: [], created: Date.now(), sync: { h: {}, u: {}, d: {}, rev: 0, last: 0, backupDay: '', uid: '' },
 });
 const IDB = {
   db: null,
@@ -76,6 +76,7 @@ function hydrate(r) {
     s.migrated2 = true;
   }
   if (!s.created) s.created = Date.now();
+  s.trash = s.trash || [];
   s.sync = Object.assign({ h: {}, u: {}, d: {}, rev: 0, last: 0, backupDay: '', uid: '' }, s.sync);
   return s;
 }
@@ -187,13 +188,36 @@ function burst(el) {
 function sheet(html) {
   closeSheet(true);
   const w = document.createElement('div'); w.className = 'sheet-wrap'; w.id = 'sheet';
-  w.innerHTML = `<div class="sheet"><div class="sh"><div class="grab"></div><button class="x" data-a="closeSheet" aria-label="Close">✕</button></div><div class="sb">${html}</div></div>`;
+  w.innerHTML = `<div class="sheet"><div class="sh"><div class="grab"></div></div><div class="sb">${html}</div></div>`;
   document.body.classList.add('lock');
+  attachSwipeClose(w);
   w.addEventListener('click', e => { if (e.target === w) closeSheet(); });
   document.body.appendChild(w);
   requestAnimationFrame(() => requestAnimationFrame(() => w.classList.add('open')));
   return w;
 }
+function attachSwipeClose(w) {          // slide the sheet down to close it
+  const el = $('.sheet', w), sb = $('.sb', w);
+  let y0 = 0, dy = 0, drag = false;
+  el.addEventListener('touchstart', e => {
+    y0 = e.touches[0].clientY; dy = 0;
+    drag = !!e.target.closest('.sh') || sb.scrollTop <= 0;
+    if (drag) el.style.transition = 'none';
+  }, { passive: true });
+  el.addEventListener('touchmove', e => {
+    if (!drag) return;
+    dy = e.touches[0].clientY - y0;
+    if (dy > 0) { el.style.transform = `translateY(${dy}px)`; if (e.cancelable) e.preventDefault(); }
+    else { el.style.transform = ''; if (!e.target.closest('.sh')) drag = false; }
+  }, { passive: false });
+  const end = () => {
+    if (!drag) return; drag = false;
+    if (dy > 100) { el.style.transition = 'transform .28s var(--ease)'; el.style.transform = 'translateY(100%)'; closeSheet(); }
+    else { el.style.transition = 'transform .25s var(--ease)'; el.style.transform = ''; setTimeout(() => { el.style.transition = ''; }, 260); }
+  };
+  el.addEventListener('touchend', end); el.addEventListener('touchcancel', end);
+}
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
 function closeSheet(instant) {
   const w = $('#sheet'); if (!w) return;
   w.id = ''; w.classList.remove('open'); document.body.classList.remove('lock');
@@ -597,6 +621,7 @@ function settingsSheet() {
     <label class="f"><span>Weekly hours per layer (blank = no pressure)</span></label>
     <div class="grid2" style="margin-bottom:14px">${Object.keys(LAYERS).map(k => `<label class="row" style="gap:8px"><span style="width:78px;font-size:14px">${L(k).i} ${L(k).n}</span><input type="number" min="0" max="100" step="0.5" inputmode="decimal" data-tg="${k}" value="${(s.targets || {})[k] || ''}" placeholder="0"></label>`).join('')}</div>
     <label class="f"><span>Your activities</span></label>
+    <button class="btn ghost block" data-a="deleted" style="margin-bottom:10px">♻️ Recently deleted activities${(S.trash || []).length ? ' (' + S.trash.length + ')' : ''}</button>
     <div id="actmgr">${S.activities.length ? S.activities.map(actRow).join('') : '<div class="small mute" style="margin-bottom:8px">None yet. Create one from the Today or Time tab.</div>'}</div>
     <label class="f" style="margin-top:18px"><span>Theme</span></label><div class="themes" id="themes">${THEMES.map(t => `<button class="theme ${s.theme === t.id ? 'on' : ''}" data-a="theme" data-id="${t.id}" style="background:${t.bg};color:${t.fg}"><b>${t.n}</b><small>${t.d}</small><div class="sw">${t.sw.map(c => `<i style="background:${c}"></i>`).join('')}</div></button>`).join('')}</div>
     <hr><label class="f"><span>Cloud account</span></label>
@@ -616,7 +641,7 @@ function settingsSheet() {
     <input type="file" id="imp" accept="application/json,.json" hidden>
     <button class="btn ghost block" data-a="tour" style="margin-top:12px">▶ Replay the intro tour</button>
     <button class="btn danger block" data-a="wipe" style="margin-top:12px">Erase everything</button>
-    <div class="small mute" style="text-align:center;margin-top:18px">Growth · build v9 · made with questionable amounts of coffee</div>`));
+    <div class="small mute" style="text-align:center;margin-top:18px">Growth · build v10 · made with questionable amounts of coffee</div>`));
 }
 
 /* ============================================================
@@ -680,7 +705,13 @@ const A = {
   settings: () => settingsSheet(), closeSheet: () => closeSheet(),
   quick: t => { const a = S.activities.find(x => x.name === t.dataset.n); if (a) startTimer(a.name, a.layer); },
   addIdea: t => { ensureActivity(t.dataset.n, t.dataset.l); save(); render({ still: true }); toast(`Added “${t.dataset.n}”. Tap it to start the clock.`); },
-  delAct: t => { S.activities = S.activities.filter(a => a.name !== t.dataset.n); save(); t.closest('.item').remove(); render({ still: true }); toast('Activity removed. Your past logs are safe.'); },
+  delAct: t => {
+    const a = S.activities.find(x => x.name === t.dataset.n); if (!a) return;
+    if (!confirm(`Delete “${a.name}”?\n\nYour logged sessions stay. You can bring this activity back from Settings → Recently deleted.`)) return;
+    S.trash = S.trash || []; S.trash.push({ id: uid(), kind: 'activity', name: a.name, layer: a.layer, at: Date.now() });
+    S.activities = S.activities.filter(x => x.name !== a.name); save(); t.closest('.item').remove(); render({ still: true });
+    toast(`Deleted “${a.name}”. Undo it in Settings → Recently deleted.`);
+  },
   pick: () => startForm(), startForm: () => startForm(),
   pickLayer: t => pickerLayer(t.dataset.l), pickBack: () => { const sb = $('#sheet .sb'); if (sb) sb.innerHTML = `<h2>What are we up to?</h2><p class="lead">Pick a layer of life first. Then pick what you’re actually doing.</p>${layerTiles()}`; },
   startAct: t => { const a = S.activities.find(x => x.name === t.dataset.n); if (a) { closeSheet(); startTimer(a.name, a.layer); } },

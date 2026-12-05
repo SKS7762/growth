@@ -51,6 +51,7 @@ function collect() {
   S.tasks.forEach(x => m.set('task:' + x.id, { kind: 'task', id: x.id, data: x }));
   S.events.forEach(x => m.set('event:' + x.id, { kind: 'event', id: x.id, data: x }));
   S.activities.forEach(x => m.set('activity:' + x.name, { kind: 'activity', id: x.name, data: x }));
+  (S.trash || []).forEach(x => m.set('trash:' + x.id, { kind: 'trash', id: x.id, data: x }));
   Object.entries(S.journal).forEach(([d, e]) => { if (e && (e.text || e.wins || e.grat || e.lesson || e.mood != null)) m.set('journal:' + d, { kind: 'journal', id: d, data: e }); });
   const { lastBackup, ...rest } = S.settings; m.set('settings:main', { kind: 'settings', id: 'main', data: rest });
   return m;
@@ -60,6 +61,7 @@ function applyRemote(r) {
   if (arr) { const i = S[arr].findIndex(x => x.id === r.id); if (del) { if (i >= 0) S[arr].splice(i, 1); } else if (i >= 0) S[arr][i] = r.data; else S[arr].push(r.data); }
   else if (K === 'journal') { if (del) delete S.journal[r.id]; else S.journal[r.id] = r.data; }
   else if (K === 'activity') { const i = S.activities.findIndex(a => a.name === r.id); if (del) { if (i >= 0) S.activities.splice(i, 1); } else if (i >= 0) S.activities[i] = r.data; else S.activities.push(r.data); }
+  else if (K === 'trash') { S.trash = S.trash || []; const i = S.trash.findIndex(x => x.id === r.id); if (del) { if (i >= 0) S.trash.splice(i, 1); } else if (i >= 0) S.trash[i] = r.data; else S.trash.push(r.data); }
   else if (K === 'settings' && !del) { Object.assign(S.settings, r.data); applyTheme(S.settings.theme); }
   const k = K + ':' + r.id; S.sync.u[k] = r.u; delete S.sync.d[k];
   if (del) delete S.sync.h[k]; else S.sync.h[k] = hsh(stable(r.data));
@@ -273,3 +275,42 @@ setInterval(() => { if (AUTH && !document.hidden) syncNow(); }, 45000);
 window.addEventListener('online', () => syncNow());
 document.addEventListener('visibilitychange', () => { if (!document.hidden) syncNow(); });
 if (AUTH) setTimeout(() => syncNow(), 800);
+
+
+/* ---------- recently deleted (local trash + anything the cloud remembers) ---------- */
+async function cloudDeletedActivities() {
+  if (!AUTH) return [];
+  const r1 = await sb('/rest/v1/records?select=id,data,u&kind=eq.activity&deleted=eq.true&order=u.desc&limit=200');
+  if (!r1.ok) return [];
+  const tomb = await r1.json();
+  let backups = [];
+  try { const r2 = await sb('/rest/v1/backups?select=day,data&order=day.desc&limit=10'); if (r2.ok) backups = await r2.json(); } catch { }
+  return tomb.filter(x => !S.activities.some(a => a.name === x.id)).map(x => {
+    let layer = null; for (const b of backups) { const f = ((b.data && b.data.activities) || []).find(a => a.name === x.id); if (f) { layer = f.layer; break; } }
+    return { name: x.id, layer };
+  });
+}
+function delRow(x, i) {
+  return `<div class="item"><span class="tag" style="--c:${L(x.layer || 'study').c}">${L(x.layer || 'study').i} ${L(x.layer || 'study').n}</span><div class="grow t ellip">${esc(x.name)}</div><button class="btn sm" data-a="restoreAct" data-n="${esc(x.name)}" data-l="${x.layer || ''}">Restore</button></div>`;
+}
+async function deletedSheet() {
+  const local = (S.trash || []).filter(x => x.kind === 'activity' && !S.activities.some(a => a.name === x.name));
+  sheet(`<h2>Recently deleted</h2><p class="lead">Nothing here is gone for good. Tap Restore to bring an activity back, with all its past sessions still attached.</p>
+    <div id="delloc">${local.length ? local.map(delRow).join('') : '<div class="small mute" style="margin-bottom:8px">Nothing deleted on this phone.</div>'}</div>
+    <label class="f" style="margin-top:14px"><span>Also remembered in your cloud</span></label><div id="delcloud" class="small mute">${AUTH ? 'Looking in your cloud…' : 'Sign in to search the cloud.'}</div>`);
+  if (!AUTH) return;
+  try {
+    const found = (await cloudDeletedActivities()).filter(x => !local.some(l => l.name === x.name)), el = $('#delcloud');
+    if (el) el.innerHTML = found.length ? found.map(delRow).join('') : 'Nothing extra in the cloud.';
+  } catch { const el = $('#delcloud'); if (el) el.textContent = 'Could not reach the cloud right now.'; }
+}
+Object.assign(A, {
+  deleted: () => deletedSheet(),
+  restoreAct: t => {
+    const name = t.dataset.n, layer = t.dataset.l || 'study';
+    if (!S.activities.some(a => a.name === name)) S.activities.push({ name, layer });
+    S.trash = (S.trash || []).filter(x => !(x.kind === 'activity' && x.name === name));
+    save(); t.closest('.item').remove(); render({ still: true });
+    toast(`♻️ “${name}” is back${t.dataset.l ? '' : ' (layer set to Study. Change it by re-adding if needed)'}.`);
+  },
+});
