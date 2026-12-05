@@ -1,0 +1,205 @@
+'use strict';
+/* ============================================================
+   Cloud: login + safe two-way sync + ringing (push) reminders.
+   Local-first: the app always works offline; the cloud is a mirror.
+   Server rules: a row is never hard-deleted by the app (tombstones),
+   and an older edit can never overwrite a newer one (DB trigger).
+   ============================================================ */
+const SB = { url: 'https://musrwqmwvvqqbzqbsgyp.supabase.co', key: 'sb_publishable_4awGIQFwwJV2QMa-k9TScg_ieR02HDo' };
+const AUTHKEY = 'growth-auth';
+let AUTH = (() => { try { return JSON.parse(localStorage.getItem(AUTHKEY)); } catch { return null; } })();
+const saveAuth = () => AUTH ? localStorage.setItem(AUTHKEY, JSON.stringify(AUTH)) : localStorage.removeItem(AUTHKEY);
+
+/* ---------- auth ---------- */
+function setSession(d) {
+  AUTH = { access_token: d.access_token, refresh_token: d.refresh_token, expires_at: d.expires_at || Math.floor(Date.now() / 1000) + d.expires_in, user: { id: d.user.id, email: d.user.email } };
+  saveAuth();
+}
+async function ensureToken() {
+  if (!AUTH || AUTH.expires_at * 1000 - Date.now() > 60000) return;
+  const r = await fetch(SB.url + '/auth/v1/token?grant_type=refresh_token', { method: 'POST', headers: { apikey: SB.key, 'Content-Type': 'application/json' }, body: JSON.stringify({ refresh_token: AUTH.refresh_token }) });
+  if (!r.ok) { if (r.status === 400 || r.status === 401) { AUTH = null; saveAuth(); } throw new Error('Session expired. Please sign in again.'); }
+  setSession(await r.json());
+}
+async function sb(path, { method = 'GET', body, headers = {} } = {}) {
+  await ensureToken();
+  if (!AUTH) throw new Error('Not signed in');
+  return fetch(SB.url + path, { method, headers: { apikey: SB.key, Authorization: 'Bearer ' + AUTH.access_token, 'Content-Type': 'application/json', ...headers }, body: body ? JSON.stringify(body) : undefined });
+}
+const friendly = m => /invalid login/i.test(m) ? 'Wrong email or password. Happens to the best of us.' : /already registered|already been registered/i.test(m) ? 'That email already has an account. Try signing in instead.' : /signups? (not allowed|are disabled)|not allowed/i.test(m) ? 'New sign-ups are switched off. Sign in with your existing account.' : /password/i.test(m) && /6|short|weak/i.test(m) ? 'Password needs at least 6 characters.' : m;
+async function cloudAuth(mode, email, password) {
+  email = (email || '').trim();
+  if (!/^\S+@\S+\.\S+$/.test(email)) throw new Error('That email looks off. Check the spelling.');
+  if ((password || '').length < 6) throw new Error('Password needs at least 6 characters.');
+  const r = await fetch(SB.url + (mode === 'up' ? '/auth/v1/signup' : '/auth/v1/token?grant_type=password'), { method: 'POST', headers: { apikey: SB.key, 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(friendly(d.msg || d.error_description || d.message || 'Something went wrong. Try again.'));
+  if (!d.access_token) throw new Error('Account created, but email confirmation is on. Check your inbox.');
+  setSession(d);
+  if (S.sync.uid && S.sync.uid !== AUTH.user.id) S.sync = { h: {}, u: {}, d: {}, rev: 0, last: 0, backupDay: '', uid: AUTH.user.id }; // different account: start a fresh sync map
+  S.sync.uid = AUTH.user.id; save(true);
+  await syncNow(true);
+}
+function signOut() { AUTH = null; saveAuth(); toast('Signed out. Your data stays on this phone.'); }
+
+/* ---------- record model ---------- */
+const stable = v => JSON.stringify(v, (k, x) => x && typeof x === 'object' && !Array.isArray(x) ? Object.keys(x).sort().reduce((o, kk) => (o[kk] = x[kk], o), {}) : x);
+const hsh = s => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return s.length + ':' + h; };
+function collect() {
+  const m = new Map();
+  S.logs.forEach(x => m.set('log:' + x.id, { kind: 'log', id: x.id, data: x }));
+  S.tasks.forEach(x => m.set('task:' + x.id, { kind: 'task', id: x.id, data: x }));
+  S.events.forEach(x => m.set('event:' + x.id, { kind: 'event', id: x.id, data: x }));
+  S.activities.forEach(x => m.set('activity:' + x.name, { kind: 'activity', id: x.name, data: x }));
+  Object.entries(S.journal).forEach(([d, e]) => { if (e && (e.text || e.wins || e.grat || e.lesson || e.mood != null)) m.set('journal:' + d, { kind: 'journal', id: d, data: e }); });
+  const { lastBackup, ...rest } = S.settings; m.set('settings:main', { kind: 'settings', id: 'main', data: rest });
+  return m;
+}
+function applyRemote(r) {
+  const K = r.kind, del = r.deleted, arr = { log: 'logs', task: 'tasks', event: 'events' }[K];
+  if (arr) { const i = S[arr].findIndex(x => x.id === r.id); if (del) { if (i >= 0) S[arr].splice(i, 1); } else if (i >= 0) S[arr][i] = r.data; else S[arr].push(r.data); }
+  else if (K === 'journal') { if (del) delete S.journal[r.id]; else S.journal[r.id] = r.data; }
+  else if (K === 'activity') { const i = S.activities.findIndex(a => a.name === r.id); if (del) { if (i >= 0) S.activities.splice(i, 1); } else if (i >= 0) S.activities[i] = r.data; else S.activities.push(r.data); }
+  else if (K === 'settings' && !del) { Object.assign(S.settings, r.data); applyTheme(S.settings.theme); }
+  const k = K + ':' + r.id; S.sync.u[k] = r.u; delete S.sync.d[k];
+  if (del) delete S.sync.h[k]; else S.sync.h[k] = hsh(stable(r.data));
+}
+
+/* ---------- sync ---------- */
+let syncing = false, again = false, syncT;
+const cloudSoon = () => { if (!AUTH) return; clearTimeout(syncT); syncT = setTimeout(() => syncNow(), 2500); };
+async function pullAll() {
+  let since = S.sync.rev || 0, all = [];
+  for (; ;) {
+    const r = await sb(`/rest/v1/records?select=kind,id,data,u,deleted,rev&rev=gt.${since}&order=rev.asc&limit=1000`);
+    if (!r.ok) throw new Error('Pull failed (' + r.status + ')');
+    const rows = await r.json(); all.push(...rows);
+    if (rows.length < 1000) break; since = rows[rows.length - 1].rev;
+  }
+  return all;
+}
+async function syncNow(manual) {
+  if (!AUTH) { if (manual) toast('Sign in first to sync.'); return; }
+  if (syncing) { again = true; return; }
+  syncing = true;
+  try {
+    const sy = S.sync, cur = collect(), now = Date.now();
+    // 1. detect local changes (edits and deletions)
+    for (const [k, rec] of cur) { const h = hsh(stable(rec.data)); if (sy.h[k] !== h) { sy.u[k] = now; sy.d[k] = 1; sy.h[k] = h; } }
+    for (const k of Object.keys(sy.h)) if (!cur.has(k)) { sy.u[k] = now; sy.d[k] = 'del'; delete sy.h[k]; }
+    // 2. pull remote changes
+    const firstPull = !sy.rev, rows = await pullAll(); let changed = 0, maxRev = sy.rev || 0;
+    for (const r of rows) {
+      maxRev = Math.max(maxRev, r.rev); const k = r.kind + ':' + r.id;
+      const cloudSettingsWin = firstPull && k === 'settings:main' && r.data && r.data.onboarded; // a fresh phone must not clobber your cloud settings
+      if (!cloudSettingsWin && sy.d[k] && (sy.u[k] || 0) >= r.u) continue;                       // our edit is newer: keep, will push
+      if (sy.u[k] === r.u && sy.h[k] && !r.deleted && sy.h[k] === hsh(stable(r.data))) continue; // our own echo
+      applyRemote(r); changed++;
+    }
+    sy.rev = maxRev;
+    // 3. push local changes in batches
+    const cur2 = collect(), keys = Object.keys(sy.d);
+    for (let i = 0; i < keys.length; i += 200) {
+      const part = keys.slice(i, i + 200);
+      const body = part.map(k => { const j = k.indexOf(':'), kind = k.slice(0, j), id = k.slice(j + 1), rec = cur2.get(k); return { user_id: AUTH.user.id, kind, id, data: rec ? rec.data : {}, u: sy.u[k], deleted: !rec }; });
+      const r = await sb('/rest/v1/records?on_conflict=user_id,kind,id', { method: 'POST', body, headers: { Prefer: 'resolution=merge-duplicates,return=minimal' } });
+      if (!r.ok) throw new Error('Push failed (' + r.status + ')');
+      part.forEach(k => delete sy.d[k]);
+    }
+    // 4. one full snapshot per day, stored server-side
+    if (sy.backupDay !== today()) {
+      const { sync, timer, ...snap } = S;
+      const r = await sb('/rest/v1/backups?on_conflict=user_id,day', { method: 'POST', body: { user_id: AUTH.user.id, day: today(), data: snap }, headers: { Prefer: 'resolution=merge-duplicates,return=minimal' } });
+      if (r.ok) sy.backupDay = today();
+    }
+    sy.last = Date.now(); sy.err = ''; save(true);
+    if (changed && !$('#sheet') && !$('#onb') && !(document.activeElement && document.activeElement.matches('input,textarea'))) render({ still: true });
+    if ($('#onb') && S.settings.onboarded) { $('#onb').remove(); document.body.classList.remove('lock'); render(); }
+    if (manual) toast(changed ? `☁️ Synced. ${changed} update${changed > 1 ? 's' : ''} pulled in.` : '☁️ All synced. Everything matches.');
+    syncReminders().catch(() => { });
+    updateCloudUI();
+  } catch (e) {
+    S.sync.err = String(e.message || e); save(true);
+    if (manual) toast('⚠️ Sync hiccup: ' + S.sync.err);
+    updateCloudUI();
+  } finally { syncing = false; if (again) { again = false; cloudSoon(); } }
+}
+
+/* ---------- ringing reminders ---------- */
+const b64u = s => { const p = '='.repeat((4 - s.length % 4) % 4), b = atob((s + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from([...b].map(c => c.charCodeAt(0))); };
+async function syncReminders(force) {
+  if (!AUTH) return;
+  const list = [], nowMs = Date.now();
+  for (let i = 0; i <= 45; i++) {
+    const d = addDays(today(), i);
+    eventsOn(d).forEach(ev => {
+      if (ev.remind === '' || ev.remind == null) return;
+      const st = parse(d); if (ev.time) { const [h, m] = ev.time.split(':').map(Number); st.setHours(h, m); } else st.setHours(9, 0);
+      const fire = st.getTime() - (ev.time ? +ev.remind * 60000 : 0);
+      if (fire < nowMs - 3600e3) return;
+      list.push({ user_id: AUTH.user.id, id: `${ev.id}:${d}:${ev.time || 'allday'}:${ev.remind}`, fire_at: new Date(fire).toISOString(), title: ev.title, body: (ev.time ? time12(ev.time) : 'Today') + (ev.note ? ' · ' + ev.note : '') });
+    });
+  }
+  const sig = hsh(stable(list.map(x => [x.id, x.title, x.body]))), sy = S.sync;
+  if (!force && sy.remSig === sig && nowMs - (sy.remAt || 0) < 6 * 3600e3) return;
+  const ex = await (await sb('/rest/v1/reminders?select=id&sent=eq.false')).json();
+  const keep = new Set(list.map(x => x.id)), stale = (ex || []).map(x => x.id).filter(id => !keep.has(id) && !id.startsWith('test:'));
+  for (let i = 0; i < stale.length; i += 50) await sb('/rest/v1/reminders?id=in.(' + stale.slice(i, i + 50).map(x => '"' + x + '"').join(',') + ')', { method: 'DELETE' });
+  if (list.length) { const r = await sb('/rest/v1/reminders?on_conflict=user_id,id', { method: 'POST', body: list, headers: { Prefer: 'resolution=merge-duplicates,return=minimal' } }); if (!r.ok) throw new Error('reminders ' + r.status); }
+  sy.remSig = sig; sy.remAt = nowMs; save(true);
+}
+async function enablePush() {
+  if (!AUTH) return toast('Sign in first. Reminders ride on your account.');
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !window.Notification) return toast('Open the app from its Home Screen icon (iPhone iOS 16.4+) to enable ringing reminders.');
+  const perm = await Notification.requestPermission();            // must be the first await (needs a tap)
+  if (perm !== 'granted') return toast('Notifications are blocked. iPhone Settings → Notifications → Growth → Allow.');
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const pk = (await (await fetch(SB.url + '/functions/v1/send-reminders?public=1')).json()).key;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u(pk) });
+    const r = await sb('/rest/v1/push_subs?on_conflict=user_id,endpoint', { method: 'POST', body: { user_id: AUTH.user.id, endpoint: sub.endpoint, sub: sub.toJSON() }, headers: { Prefer: 'resolution=merge-duplicates,return=minimal' } });
+    if (!r.ok) throw new Error('could not save subscription (' + r.status + ')');
+    S.settings.pushOn = true; save(); syncReminders(true).catch(() => { }); updateCloudUI(); render({ still: true });
+    toast('🔔 Ringing reminders are ON. Try the test ring.');
+  } catch (e) { toast('⚠️ Could not enable: ' + (e.message || e)); }
+}
+async function testPush() {
+  if (!AUTH) return toast('Sign in first.');
+  const r = await sb('/rest/v1/reminders?on_conflict=user_id,id', { method: 'POST', body: { user_id: AUTH.user.id, id: 'test:' + Date.now(), fire_at: new Date().toISOString(), title: '🔔 It rings!', body: 'Test from Growth. Lock your phone and wait up to a minute.' }, headers: { Prefer: 'resolution=merge-duplicates,return=minimal' } });
+  toast(r.ok ? 'Test queued. Lock your phone. It should ring within ~60 seconds.' : '⚠️ Could not queue the test.');
+}
+
+/* ---------- UI ---------- */
+function updateCloudUI() {
+  const el = $('#cloudstat'); if (!el) return;
+  const sy = S.sync;
+  el.innerHTML = AUTH ? `Signed in as <b>${esc(AUTH.user.email)}</b><br>${sy.err ? '⚠️ ' + esc(sy.err) : sy.last ? '☁️ Last synced ' + new Date(sy.last).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : 'Not synced yet'}` : '';
+}
+function accountSheet(mode) {
+  mode = mode || 'up';
+  sheet(`<h2>${mode === 'up' ? 'Create your account' : 'Welcome back'}</h2><p class="lead">${mode === 'up' ? 'One login keeps everything safe in the cloud: new phone, lost phone, same life.' : 'Sign in and your data walks right back in.'}</p>
+    <form data-form="auth" data-m="${mode}"><label class="f"><span>Email</span><input type="email" name="email" autocomplete="email" autocapitalize="none" placeholder="you@email.com" required style="width:100%;background:rgba(var(--ink),.06);border:1px solid var(--line);border-radius:calc(var(--r)*.62);padding:13px 15px;font-size:16px;min-height:48px;outline:none"></label>
+    <label class="f"><span>Password (6+ characters)</span><input type="password" name="password" autocomplete="${mode === 'up' ? 'new-password' : 'current-password'}" placeholder="Something only you know" required minlength="6" style="width:100%;background:rgba(var(--ink),.06);border:1px solid var(--line);border-radius:calc(var(--r)*.62);padding:13px 15px;font-size:16px;min-height:48px;outline:none"></label>
+    <button class="btn block" type="submit">${mode === 'up' ? 'Create account' : 'Sign in'}</button></form>
+    <button class="link" data-a="accountMode" data-m="${mode === 'up' ? 'in' : 'up'}" style="display:block;margin:16px auto 0">${mode === 'up' ? 'Already have an account? Sign in' : 'New here? Create an account'}</button>`);
+}
+Object.assign(FORMS, {
+  auth: async (f, d, sub) => {
+    const btn = sub || f.querySelector('button[type=submit]'); if (btn) { btn.disabled = true; btn.textContent = 'One sec…'; }
+    try { await cloudAuth(f.dataset.m, d.get('email'), d.get('password')); closeSheet(); toast(f.dataset.m === 'up' ? '🎉 Account created. Syncing your life…' : '👋 Signed in. Syncing…'); }
+    catch (e) { toast('⚠️ ' + e.message); if (btn) { btn.disabled = false; btn.textContent = f.dataset.m === 'up' ? 'Create account' : 'Sign in'; } }
+  },
+});
+Object.assign(A, {
+  account: () => accountSheet('up'), accountMode: t => accountSheet(t.dataset.m),
+  syncNow: () => syncNow(true), signOut: () => { if (confirm('Sign out? Your data stays on this phone and in the cloud.')) { signOut(); closeSheet(); render({ still: true }); } },
+  enablePush: () => enablePush(), testPush: () => testPush(),
+  cloudLater: () => { S.settings.cloudSkip = true; save(); render({ still: true }); },
+});
+
+/* ---------- boot ---------- */
+setInterval(() => { if (AUTH && !document.hidden) syncNow(); }, 45000);
+window.addEventListener('online', () => syncNow());
+document.addEventListener('visibilitychange', () => { if (!document.hidden) syncNow(); });
+if (AUTH) setTimeout(() => syncNow(), 800);

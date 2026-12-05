@@ -56,7 +56,7 @@ const OLD_PRESETS = ['Maths lectures', 'Chemistry module', 'Gym', 'Running', 'Me
 const DEF = () => ({
   v: 2,
   settings: { theme: 'midnight', name: '', goal: 6, lastBackup: null, targets: {}, dob: '', onboarded: false },
-  journal: {}, events: [], logs: [], tasks: [], timer: null, notified: {}, activities: [], created: Date.now(),
+  journal: {}, events: [], logs: [], tasks: [], timer: null, notified: {}, activities: [], created: Date.now(), sync: { h: {}, u: {}, d: {}, rev: 0, last: 0, backupDay: '', uid: '' },
 });
 const IDB = {
   db: null,
@@ -76,6 +76,7 @@ function hydrate(r) {
     s.migrated2 = true;
   }
   if (!s.created) s.created = Date.now();
+  s.sync = Object.assign({ h: {}, u: {}, d: {}, rev: 0, last: 0, backupDay: '', uid: '' }, s.sync);
   return s;
 }
 let S = (() => {
@@ -83,10 +84,12 @@ let S = (() => {
 })();
 let saveT;
 let lastSnap = 0;
-const save = () => {
+const authed = () => typeof AUTH !== 'undefined' && !!AUTH;
+const save = noSync => {
   const json = JSON.stringify(S);
   try { localStorage.setItem(KEY, json); } catch { toast('⚠️ Storage is full. Export a backup, stat.'); }
   IDB.put('state', json);                       // hidden second copy
+  if (!noSync && typeof cloudSoon === 'function') cloudSoon();
   if (Date.now() - lastSnap > 60000) { lastSnap = Date.now(); IDB.put('snap-' + today(), json); } // one rolling snapshot per day
 };
 const saveSoon = () => { clearTimeout(saveT); saveT = setTimeout(save, 350); };
@@ -225,6 +228,11 @@ function ideasBlock() {
   return `<div class="ideas"><div class="small mute">Out of ideas? Borrow one (rename or delete anytime):</div><div class="chips">${IDEAS.map(([n, l]) => `<button class="chip dash" data-a="addIdea" data-n="${esc(n)}" data-l="${l}">${L(l).i} ${n}</button>`).join('')}</div></div>`;
 }
 const elapsed = t => (t.pausedAt || Date.now()) - t.start - (t.paused || 0);
+function cloudNudge() {
+  if (authed() || S.settings.cloudSkip || !S.settings.onboarded) return '';
+  return `<div class="card"><div class="row"><div style="font-size:30px">☁️</div><div class="grow"><b>Put your life in the cloud</b><div class="small mute">A free account backs everything up, syncs phones, and makes reminders actually ring.</div></div></div>
+    <div class="row" style="gap:10px;margin-top:12px"><button class="btn grow" data-a="account">Set it up</button><button class="btn ghost" data-a="cloudLater">Later</button></div></div>`;
+}
 function backupNudge() {
   if (!S.logs.length && !Object.keys(S.journal).length) return '';
   const last = S.settings.lastBackup || 0, age = Date.now() - last, since = Date.now() - (S.created || Date.now());
@@ -279,7 +287,7 @@ function vToday() {
       <div class="grow"><div style="font-family:var(--fh);font-weight:800;font-size:21px;line-height:1.15">${tot >= goal ? 'Goal smashed 🔥' : tot > 0 ? 'Momentum: loading' : 'Blank slate energy'}</div>
       <div class="small mute" style="margin-top:6px">${st ? `🔥 ${st}-day streak${st > 6 ? ' (unhinged, respect)' : ''}` : 'No streak yet. Start one today.'}</div>
       <div class="small mute" style="margin-top:2px">${tasks.length ? `${done}/${tasks.length} tasks tamed` : 'No tasks. Bold strategy.'}</div></div></div></div>` +
-    `<div class="quip">${quip(tot, goal)}</div>` + backupNudge() + timerCard() + targetsCard() +
+    `<div class="quip">${quip(tot, goal)}</div>` + backupNudge() + cloudNudge() + timerCard() + targetsCard() +
     `<div class="card"><h3>Today’s layers <a data-a="go" data-t="insights">Stats</a></h3>${layerBars(layerMins(d, d))}</div>` +
     `<div class="card"><h3>To-do today <a data-a="go" data-t="tasks">Open</a></h3>${open.length ? open.map(t => `<div class="item task"><button class="check" data-a="tick" data-id="${t.id}">✓</button><div class="t grow">${esc(t.text)}</div></div>`).join('') :
       `<div class="empty" style="padding:12px"><span class="e">${tasks.length ? '🎉' : '🫥'}</span>${tasks.length ? 'Everything done. Go touch grass.' : 'Nothing planned. Add one tiny task?'}</div>`}
@@ -354,8 +362,9 @@ function vPlan() {
       <b style="font-family:var(--fh);font-size:19px">${first.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</b><button class="icon-btn" data-a="cm" data-n="1">›</button></div><div class="cal">${cells}</div></div>
     <div class="card"><h3>${niceDate(ui.sel)} <a data-a="evForm">＋ Add event</a></h3>${evs.length ? evs.map(evRow(false)).join('') : `<div class="empty"><span class="e">🏝️</span>Nothing scheduled. Suspiciously free.</div>`}</div>
     ${up.length ? `<div class="card"><h3>After that</h3>${up.map(evRow(true)).join('')}</div>` : ''}
-    <div class="card"><h3>🔔 Real lock-screen alerts</h3><div class="small mute" style="margin-bottom:12px">iPhone web apps can’t buzz while closed (Apple’s rules, not mine). Send events to the built-in Calendar and it’ll nag you properly.</div>
-      <button class="btn ghost block" data-a="icsAll">Send all events to iPhone Calendar</button></div>`;
+    <div class="card"><h3>🔔 Reminders that actually ring</h3><div class="small mute" style="margin-bottom:12px">${authed() ? (S.settings.pushOn ? 'Ringing reminders are ON for this phone. They arrive with the app closed and the phone locked.' : 'Turn this on and your phone gets a real notification at reminder time, even with the app closed.') : 'Sign in to turn on reminders that ring while your phone is locked. (Apple doesn’t let web apps ring on their own, so the cloud does it for us.)'}</div>
+      ${authed() ? `<button class="btn block" data-a="enablePush">${S.settings.pushOn ? '🔔 Re-check permission' : '🔔 Turn on ringing reminders'}</button><button class="btn ghost block" data-a="testPush" style="margin-top:10px">Send a test ring</button>` : `<button class="btn block" data-a="account">Sign in / Create account</button>`}
+      <button class="btn ghost block" data-a="icsAll" style="margin-top:10px">Also send to iPhone Calendar</button></div>`;
 }
 
 function vTasks() {
@@ -569,6 +578,7 @@ function evForm(id) {
 }
 const actRow = a => `<div class="item"><span class="tag" style="--c:${L(a.layer).c}">${L(a.layer).i} ${L(a.layer).n}</span><div class="grow t ellip">${esc(a.name)}</div><button class="icon-btn" data-a="delAct" data-n="${esc(a.name)}" aria-label="Remove">✕</button></div>`;
 async function fillSafety(w) {
+  if (typeof updateCloudUI === 'function') updateCloudUI();
   const per = navigator.storage && navigator.storage.persisted ? await navigator.storage.persisted().catch(() => false) : false;
   const keys = (await IDB.keys()).filter(k => String(k).startsWith('snap-')).sort().reverse().slice(0, 7);
   const p = $('#persist', w), sn = $('#snaps', w); if (!p) return;
@@ -586,7 +596,11 @@ function settingsSheet() {
     <label class="f"><span>Your activities</span></label>
     <div id="actmgr">${S.activities.length ? S.activities.map(actRow).join('') : '<div class="small mute" style="margin-bottom:8px">None yet. Create one from the Today or Time tab.</div>'}</div>
     <label class="f" style="margin-top:18px"><span>Theme</span></label><div class="themes" id="themes">${THEMES.map(t => `<button class="theme ${s.theme === t.id ? 'on' : ''}" data-a="theme" data-id="${t.id}" style="background:${t.bg};color:${t.fg}"><b>${t.n}</b><small>${t.d}</small><div class="sw">${t.sw.map(c => `<i style="background:${c}"></i>`).join('')}</div></button>`).join('')}</div>
-    <hr><label class="f"><span>Safety net</span></label>
+    <hr><label class="f"><span>Cloud account</span></label>
+    <div id="cloudstat" class="small mute" style="margin-bottom:10px"></div>
+    ${authed() ? `<div class="grid2"><button class="btn ghost" data-a="syncNow">☁️ Sync now</button><button class="btn ghost" data-a="signOut">Sign out</button></div>
+    <div class="grid2" style="margin-top:10px"><button class="btn ghost" data-a="enablePush">${S.settings.pushOn ? '🔔 Reminders ON' : '🔔 Enable ringing reminders'}</button><button class="btn ghost" data-a="testPush">Send a test ring</button></div>` : `<div class="small mute" style="margin-bottom:10px">Not signed in. Your data lives only on this phone.</div><button class="btn block" data-a="account">☁️ Create account / Sign in</button>`}
+    <label class="f" style="margin-top:18px"><span>Safety net</span></label>
     <div class="small mute" id="persist" style="margin-bottom:10px">Checking…</div>
     <div id="snaps"></div>
     <label class="f" style="margin-top:14px"><span>Your data</span></label>
@@ -595,7 +609,7 @@ function settingsSheet() {
     <input type="file" id="imp" accept="application/json,.json" hidden>
     <button class="btn ghost block" data-a="tour" style="margin-top:12px">▶ Replay the intro tour</button>
     <button class="btn danger block" data-a="wipe" style="margin-top:12px">Erase everything</button>
-    <div class="small mute" style="text-align:center;margin-top:18px">Growth · build v6 · made with questionable amounts of coffee</div>`));
+    <div class="small mute" style="text-align:center;margin-top:18px">Growth · build v7 · made with questionable amounts of coffee</div>`));
 }
 
 /* ============================================================

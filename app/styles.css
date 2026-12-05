@@ -86,7 +86,7 @@ header.top .sub{color:var(--mute);font-size:15px;margin-top:6px;line-height:1.35
 .icon-btn{width:36px;height:36px;border-radius:50%;background:rgba(var(--ink),.08);display:grid;place-items:center;font-size:17px;flex:none;transition:transform .2s var(--spring)}
 .icon-btn:active{transform:scale(.85)}
 
-input[type=text],input[type=number],input[type=date],input[type=time],select,textarea,input[type=search]{
+input[type=text],input[type=email],input[type=password],input[type=number],input[type=date],input[type=time],select,textarea,input[type=search]{
   width:100%;background:rgba(var(--ink),.06);border:1px solid var(--line);border-radius:calc(var(--r) * .62);padding:13px 15px;font-size:16px;outline:none;
   transition:border-color .2s,box-shadow .2s,background .2s;-webkit-appearance:none;appearance:none;min-height:48px}
 input:focus,select:focus,textarea:focus{border-color:var(--acc);background:rgba(var(--ink),.09);box-shadow:0 0 0 4px color-mix(in srgb,var(--acc) 18%,transparent)}

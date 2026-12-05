@@ -85,21 +85,43 @@ function startOnboarding(replay) {
         <label class="f"><span>What do we call you?</span><input type="text" name="name" placeholder="Your name" required autocomplete="given-name" autocapitalize="words" value="${esc(S.settings.name || '')}"></label>
         <label class="f"><span>Birthday (for cake and life math)</span><input type="date" name="dob" required max="${maxD}" min="1900-01-01" value="${esc(S.settings.dob || '')}"></label>
         <button class="btn block" type="submit">Let’s go →</button>
-        <div class="small mute" style="text-align:center;margin-top:10px">Stays on this phone. We couldn’t snoop even if we wanted to.</div>
+        <div class="small mute" style="text-align:center;margin-top:10px">Stays private. Only you can read your data.</div>
+        <button type="button" class="link" data-o="signin" style="display:block;margin:12px auto 0">Already have an account? Sign in</button>
       </form></div>`;
     $('#onb-f', w).addEventListener('submit', e => {
       e.preventDefault(); const d = new FormData(e.target), name = d.get('name').trim(), dob = d.get('dob');
       if (!name) return toast('We need something to call you. “Hey you” gets old.');
       if (!dob || dob > today() || dob < '1900-01-01') return toast('That birthday doesn’t compute. Time travel is not supported.');
-      S.settings.name = name; S.settings.dob = dob; save(); acts();
+      S.settings.name = name; S.settings.dob = dob; save(); account('up');
     });
   }
 
-  /* ---- step 1b: your own activities ---- */
+  /* ---- step 2: account ---- */
+  function account(mode) {
+    stop();
+    const up = mode !== 'in';
+    w.innerHTML = `<div class="onb-in onb-slide"><div class="onb-top"><span class="small mute">Step 2 of 4</span><button class="link" data-o="skipacc">Skip for now</button></div>
+      <div><h2 style="font-size:30px;line-height:1.1">${up ? 'Make an account. Save your life.' : 'Welcome back.'}</h2><p>${up ? 'Your data lives on this phone <b>and</b> in a private cloud vault, so a lost phone isn’t a lost life. It also powers reminders that actually ring.' : 'Sign in and your data walks right back in.'}</p></div>
+      <form id="onb-acc"><label class="f"><span>Email</span><input type="email" name="email" autocomplete="email" autocapitalize="none" placeholder="you@email.com" required></label>
+        <label class="f"><span>Password (6+ characters)</span><input type="password" name="password" autocomplete="${up ? 'new-password' : 'current-password'}" placeholder="Something only you know" required minlength="6"></label>
+        <button class="btn block" type="submit">${up ? 'Create account' : 'Sign in'}</button></form>
+      <button class="link" data-o="swmode" data-m="${up ? 'in' : 'up'}" style="align-self:center">${up ? 'Already have one? Sign in' : 'New here? Create an account'}</button>
+      <div class="small mute" style="text-align:center;margin-top:auto">Skip it and the app still works, local only. You can set this up later in Settings.</div></div>`;
+    $('#onb-acc', w).addEventListener('submit', async e => {
+      e.preventDefault(); const d = new FormData(e.target), b = e.target.querySelector('button'); b.disabled = true; b.textContent = 'One sec…';
+      try { await cloudAuth(up ? 'up' : 'in', d.get('email'), d.get('password')); }
+      catch (err) { toast('⚠️ ' + err.message); b.disabled = false; b.textContent = up ? 'Create account' : 'Sign in'; return; }
+      if (!document.body.contains(w)) return;           // returning user: sync already closed the intro
+      if (S.settings.onboarded) return close('Welcome back. Everything is here.');
+      toast(up ? '🎉 Account created. Your data is now backed up.' : '👋 Signed in.'); acts();
+    });
+  }
+
+  /* ---- step 3: your own activities ---- */
   function acts() {
     stop();
     const list = () => S.activities.length ? S.activities.map(a => `<span class="tag" style="--c:${L(a.layer).c}">${L(a.layer).i} ${esc(a.name)}</span>`).join('') : '<span class="small mute">Nothing yet. Totally fine.</span>';
-    w.innerHTML = `<div class="onb-in onb-slide"><div class="onb-top"><span class="small mute">Step 2 of 3</span><button class="link" data-o="cont">Skip</button></div>
+    w.innerHTML = `<div class="onb-in onb-slide"><div class="onb-top"><span class="small mute">Step 3 of 4</span><button class="link" data-o="cont">Skip</button></div>
       <div><h2 style="font-size:30px;line-height:1.1">What do you actually do all day?</h2><p>List the things you want to track. Your list, your rules. Add more anytime.</p></div>
       <form id="onb-a"><label class="f"><span>Activity</span><input type="text" name="activity" placeholder="Organic chem, Pilates, Guitar, Doomscrolling…" autocomplete="off"></label>
         ${layerPicker('study')}<button class="btn block" type="submit" style="margin-top:14px">＋ Add it</button></form>
@@ -152,7 +174,7 @@ function startOnboarding(replay) {
   function tour(i) {
     stop(); idx = i; const s = SL[i], last = i === SL.length - 1;
     w.scrollTop = 0;
-    w.innerHTML = `<div class="onb-in onb-slide"><div class="onb-top"><span class="small mute">Step 3 of 3 · ${i + 1}/${SL.length}</span><button class="link" data-o="skip">${last ? '' : 'Skip the tour'}</button></div>
+    w.innerHTML = `<div class="onb-in onb-slide"><div class="onb-top"><span class="small mute">Step 4 of 4 · ${i + 1}/${SL.length}</span><button class="link" data-o="skip">${last ? '' : 'Skip the tour'}</button></div>
       <div class="stage"><div class="tilt"><div class="phone">${s.ui()}</div></div></div>
       <div><h2>${s.t}</h2><p>${s.d}</p></div>
       <div class="dots" style="margin-top:auto">${SL.map((_, k) => `<i class="${k === i ? 'on' : ''}"></i>`).join('')}</div>
@@ -164,6 +186,9 @@ function startOnboarding(replay) {
     const b = e.target.closest('[data-o]'); if (!b) return;
     const o = b.dataset.o;
     if (o === 'cont') return tour(0);
+    if (o === 'signin') return account('in');
+    if (o === 'swmode') return account(b.dataset.m);
+    if (o === 'skipacc') return acts();
     if (o === 'idea') { ensureActivity(b.dataset.n, b.dataset.l); save(); $('#onb-list', w).innerHTML = S.activities.map(a => `<span class="tag" style="--c:${L(a.layer).c}">${L(a.layer).i} ${esc(a.name)}</span>`).join(''); return toast(`Added “${b.dataset.n}”.`); }
     if (o === 'next') idx === SL.length - 1 ? close(replay ? 'Tour closed' : `Welcome, ${S.settings.name.split(' ')[0]}. Try not to be too productive. 🚀`) : tour(idx + 1);
     else if (o === 'back') tour(idx - 1);
