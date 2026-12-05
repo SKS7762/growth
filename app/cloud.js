@@ -166,6 +166,7 @@ async function enablePush() {
 }
 async function testPush() {
   if (!AUTH) return toast('Sign in first.');
+  if (!S.settings.pushOn) return toast('Step 1: tap “Turn on ringing reminders” and Allow. Then the test.');
   const r = await sb('/rest/v1/reminders?on_conflict=user_id,id', { method: 'POST', body: { user_id: AUTH.user.id, id: 'test:' + Date.now(), fire_at: new Date().toISOString(), title: '🔔 It rings!', body: 'Test from Growth. Lock your phone and wait up to a minute.' }, headers: { Prefer: 'resolution=merge-duplicates,return=minimal' } });
   toast(r.ok ? 'Test queued. Lock your phone. It should ring within ~60 seconds.' : '⚠️ Could not queue the test.');
 }
