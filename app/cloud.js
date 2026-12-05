@@ -285,7 +285,7 @@ async function cloudDeletedActivities() {
   const tomb = await r1.json();
   let backups = [];
   try { const r2 = await sb('/rest/v1/backups?select=day,data&order=day.desc&limit=10'); if (r2.ok) backups = await r2.json(); } catch { }
-  return tomb.filter(x => !S.activities.some(a => a.name === x.id)).map(x => {
+  return tomb.filter(x => !S.activities.some(a => a.name === x.id) && !(S.settings.renamed || []).includes(x.id)).map(x => {
     let layer = null; for (const b of backups) { const f = ((b.data && b.data.activities) || []).find(a => a.name === x.id); if (f) { layer = f.layer; break; } }
     return { name: x.id, layer };
   });

@@ -283,8 +283,9 @@ function actsCard(d) {
   const list = [...S.activities].sort((a, b) => (per[b.name] || 0) - (per[a.name] || 0) || a.name.localeCompare(b.name));
   return `<div class="card"><h3>Your activities <a data-a="actForm">＋ New</a></h3>${list.length ? list.map(a => `<div class="item">
     <div style="width:44px;height:44px;border-radius:calc(var(--r)*.55);display:grid;place-items:center;font-size:21px;background:color-mix(in srgb,${L(a.layer).c} 22%,transparent)">${L(a.layer).i}</div>
-    <div class="grow"><div class="t ellip">${esc(a.name)}</div><div class="small mute">${L(a.layer).n} · all-time ${dur(all[a.name] || 0)}</div></div>
+    <div class="grow" data-a="editAct" data-n="${esc(a.name)}" style="cursor:pointer"><div class="t ellip">${esc(a.name)}</div><div class="small mute">${L(a.layer).n} · all-time ${dur(all[a.name] || 0)}</div></div>
     <b style="font-family:var(--fh);font-variant-numeric:tabular-nums">${dur(per[a.name] || 0)}</b>
+    <button class="icon-btn" data-a="editAct" data-n="${esc(a.name)}" aria-label="Edit ${esc(a.name)}" style="font-size:15px">✎</button>
     <button class="play" data-a="startAct" data-n="${esc(a.name)}" aria-label="Start ${esc(a.name)}">▶</button></div>`).join('') :
     `<div class="empty"><span class="e">🌱</span>No activities yet. Make your first one, then tap ▶ to start the clock.</div>`}</div>`;
 }
@@ -570,6 +571,16 @@ function pickerLayer(k) {
     <form data-form="pickNew" data-l="${k}" class="add" style="margin-top:16px"><input type="text" name="activity" placeholder="＋ New ${L(k).n} activity" autocomplete="off" required><button class="btn" type="submit">Start</button></form>`;
   sb.scrollTop = 0;
 }
+function editActForm(name) {
+  const a = S.activities.find(x => x.name === name); if (!a) return;
+  const n = S.logs.filter(l => l.activity === name).length;
+  sheet(`<h2>Edit activity</h2><p class="lead">Rename it, or move it to the right layer of life.</p><form data-form="editact" data-n="${esc(name)}">
+    <label class="f"><span>Name</span><input type="text" name="activity" value="${esc(a.name)}" required autocomplete="off"></label>
+    <label class="f"><span>Layer of life</span></label>${layerPicker(a.layer)}
+    <label class="row" style="gap:12px;margin:18px 0 6px;cursor:pointer"><input type="checkbox" name="move" checked style="width:24px;height:24px;flex:none;accent-color:var(--acc)"><span class="small">Also move its <b>${n}</b> past session${n === 1 ? '' : 's'} to this layer, so your stats stay correct</span></label>
+    <button class="btn block" type="submit" style="margin-top:16px">Save changes</button>
+    <button class="btn danger block" type="button" data-a="delAct" data-n="${esc(name)}" style="margin-top:10px">Delete this activity…</button></form>`);
+}
 function actForm(layer) {
   sheet(`<h2>New activity</h2><p class="lead">Name the thing, pick its layer. It shows up in your lists forever (or until you delete it).</p><form data-form="newact">
     <label class="f"><span>Activity name</span><input type="text" name="activity" placeholder="Organic chem, Pilates, Guitar…" required autocomplete="off"></label>
@@ -603,7 +614,7 @@ function evForm(id) {
     ${e ? `<button class="btn ghost block" type="button" data-a="ics" data-id="${id}" style="margin-top:10px">📲 Add to iPhone Calendar</button>
     <button class="btn danger block" type="button" data-a="delEv" data-id="${id}" style="margin-top:10px">Delete event</button>` : ''}</form>`);
 }
-const actRow = a => `<div class="item"><span class="tag" style="--c:${L(a.layer).c}">${L(a.layer).i} ${L(a.layer).n}</span><div class="grow t ellip">${esc(a.name)}</div><button class="icon-btn" data-a="delAct" data-n="${esc(a.name)}" aria-label="Remove">✕</button></div>`;
+const actRow = a => `<div class="item"><span class="tag" style="--c:${L(a.layer).c}">${L(a.layer).i} ${L(a.layer).n}</span><div class="grow t ellip" data-a="editAct" data-n="${esc(a.name)}" style="cursor:pointer">${esc(a.name)} <span class="mute small">✎</span></div><button class="icon-btn" data-a="delAct" data-n="${esc(a.name)}" aria-label="Remove">✕</button></div>`;
 async function fillSafety(w) {
   if (typeof updateCloudUI === 'function') updateCloudUI();
   const per = navigator.storage && navigator.storage.persisted ? await navigator.storage.persisted().catch(() => false) : false;
@@ -641,7 +652,7 @@ function settingsSheet() {
     <input type="file" id="imp" accept="application/json,.json" hidden>
     <button class="btn ghost block" data-a="tour" style="margin-top:12px">▶ Replay the intro tour</button>
     <button class="btn danger block" data-a="wipe" style="margin-top:12px">Erase everything</button>
-    <div class="small mute" style="text-align:center;margin-top:18px">Growth · build v10 · made with questionable amounts of coffee</div>`));
+    <div class="small mute" style="text-align:center;margin-top:18px">Growth · build v11 · made with questionable amounts of coffee</div>`));
 }
 
 /* ============================================================
@@ -709,10 +720,10 @@ const A = {
     const a = S.activities.find(x => x.name === t.dataset.n); if (!a) return;
     if (!confirm(`Delete “${a.name}”?\n\nYour logged sessions stay. You can bring this activity back from Settings → Recently deleted.`)) return;
     S.trash = S.trash || []; S.trash.push({ id: uid(), kind: 'activity', name: a.name, layer: a.layer, at: Date.now() });
-    S.activities = S.activities.filter(x => x.name !== a.name); save(); t.closest('.item').remove(); render({ still: true });
+    S.activities = S.activities.filter(x => x.name !== a.name); save(); const it = t.closest('.item'); if (it) it.remove(); if (t.closest('form')) closeSheet(); render({ still: true });
     toast(`Deleted “${a.name}”. Undo it in Settings → Recently deleted.`);
   },
-  pick: () => startForm(), startForm: () => startForm(),
+  pick: () => startForm(), startForm: () => startForm(), editAct: t => editActForm(t.dataset.n),
   pickLayer: t => pickerLayer(t.dataset.l), pickBack: () => { const sb = $('#sheet .sb'); if (sb) sb.innerHTML = `<h2>What are we up to?</h2><p class="lead">Pick a layer of life first. Then pick what you’re actually doing.</p>${layerTiles()}`; },
   startAct: t => { const a = S.activities.find(x => x.name === t.dataset.n); if (a) { closeSheet(); startTimer(a.name, a.layer); } },
   actForm: () => actForm(), pause: () => pauseTimer(),
@@ -753,6 +764,17 @@ const FORMS = {
   start: (f, d) => {
     const name = d.get('activity').trim(), layer = d.get('layer'); if (!name) return;
     const n = ensureActivity(name, layer); closeSheet(); startTimer(n, layer);
+  },
+  editact: (f, d) => {
+    const old = f.dataset.n, name = d.get('activity').trim(), layer = d.get('layer'), move = d.get('move') === 'on';
+    const a = S.activities.find(x => x.name === old); if (!a || !name) return;
+    const clash = S.activities.find(x => x !== a && x.name.toLowerCase() === name.toLowerCase());
+    if (clash) return toast(`“${clash.name}” already exists. Pick a different name.`);
+    S.logs.forEach(l => { if (l.activity === old) { l.activity = name; if (move) l.layer = layer; } });
+    if (S.timer && S.timer.activity === old) { S.timer.activity = name; S.timer.layer = layer; }
+    if (name !== old) { S.settings.renamed = [...new Set([...(S.settings.renamed || []), old])]; }
+    a.name = name; a.layer = layer; save(); closeSheet(); render({ still: true });
+    toast(`✓ Saved. “${name}” now lives in ${L(layer).n}${move ? ', past sessions included' : ''}.`);
   },
   pickNew: (f, d) => {
     const name = d.get('activity').trim(), layer = f.dataset.l; if (!name) return;
