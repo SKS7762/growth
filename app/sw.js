@@ -1,5 +1,5 @@
 // Network-first: when online you ALWAYS get the newest files; offline falls back to the saved copy.
-const VERSION = 'v7';
+const VERSION = 'v8';
 const CACHE = 'growth-' + VERSION;
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'onboarding.js', 'cloud.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
@@ -32,7 +32,7 @@ self.addEventListener('fetch', e => {
 // Ringing reminders: the server sends a push, we show it (works with the app closed / phone locked)
 self.addEventListener('push', e => {
   let d = {}; try { d = e.data.json(); } catch (_) { d = { title: 'Growth', body: e.data ? e.data.text() : '' }; }
-  e.waitUntil(self.registration.showNotification(d.title || 'Growth', { body: d.body || '', icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', data: { url: d.url || './' } }));
+  e.waitUntil(self.registration.showNotification(d.title || 'Growth', { body: d.body || '', icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', tag: d.tag || undefined, data: { url: d.url || './' } }));
 });
 self.addEventListener('notificationclick', e => {
   e.notification.close();

@@ -502,21 +502,23 @@ function autoGrow(t) { t.style.height = 'auto'; t.style.height = Math.max(t.scro
 function startTimer(name, layer) {
   if (S.timer) stopTimer(true);
   S.timer = { start: Date.now(), activity: name, layer, paused: 0, pausedAt: null }; save(); render({ still: true });
+  if (typeof timerPush === 'function') timerPush('start', S.timer);
   toast(`▶ ${name}. Clock’s ticking, no pressure.`);
 }
 function stopTimer(silent) {
   const t = S.timer; if (!t) return;
   const ms = elapsed(t);
-  if (ms < 30000) { S.timer = null; save(); if (!silent) { toast('Under 30 seconds. Too short to count, so I binned it.'); render({ still: true }); } return; }
+  if (ms < 30000) { if (typeof timerPush === 'function') timerPush('discard', t); S.timer = null; save(); if (!silent) { toast('Under 30 seconds. Too short to count, so I binned it.'); render({ still: true }); } return; }
   const mins = Math.max(1, Math.round(ms / 60000));
   S.logs.push({ id: uid(), date: ymd(new Date(t.start)), start: t.start, mins, activity: t.activity, layer: t.layer, note: '' });
+  if (typeof timerPush === 'function' && !silent) timerPush('stop', t, { mins });
   S.timer = null; save();
   if (!silent) { toast(`✔ ${dur(mins)} of ${L(t.layer).n} banked. Nice.`); render({ still: true }); }
 }
 function pauseTimer() {
   const t = S.timer; if (!t) return;
-  if (t.pausedAt) { t.paused = (t.paused || 0) + (Date.now() - t.pausedAt); t.pausedAt = null; toast('▶ Back at it.'); }
-  else { t.pausedAt = Date.now(); toast('⏸ Paused. The clock waits for you.'); }
+  if (t.pausedAt) { t.paused = (t.paused || 0) + (Date.now() - t.pausedAt); t.pausedAt = null; toast('▶ Back at it.'); if (typeof timerPush === 'function') timerPush('resume', t); }
+  else { t.pausedAt = Date.now(); toast('⏸ Paused. The clock waits for you.'); if (typeof timerPush === 'function') timerPush('pause', t); }
   save(); render({ still: true });
 }
 function ensureActivity(name, layer) {
@@ -599,7 +601,10 @@ function settingsSheet() {
     <hr><label class="f"><span>Cloud account</span></label>
     <div id="cloudstat" class="small mute" style="margin-bottom:10px"></div>
     ${authed() ? `<div class="grid2"><button class="btn ghost" data-a="syncNow">☁️ Sync now</button><button class="btn ghost" data-a="signOut">Sign out</button></div>
-    <div class="grid2" style="margin-top:10px"><button class="btn ghost" data-a="enablePush">${S.settings.pushOn ? '🔔 Reminders ON' : '🔔 Enable ringing reminders'}</button><button class="btn ghost" data-a="testPush">Send a test ring</button></div>` : `<div class="small mute" style="margin-bottom:10px">Not signed in. Your data lives only on this phone.</div><button class="btn block" data-a="account">☁️ Create account / Sign in</button>`}
+    <div class="grid2" style="margin-top:10px"><button class="btn ghost" data-a="enablePush">${S.settings.pushOn ? '🔔 Reminders ON' : '🔔 Enable ringing reminders'}</button><button class="btn ghost" data-a="testPush">Send a test ring</button></div>
+    <label class="f" style="margin-top:14px"><span>Running timer on your lock screen</span></label>
+    <button class="btn ghost block" data-a="timerNotif">Timer notifications: ${S.settings.timerNotif === false ? 'OFF' : 'ON'}</button>
+    <label class="f" style="margin-top:10px"><span>Check-in nudge while a timer runs</span><select id="set-tcheck">${[[0, 'Never'], [30, 'Every 30 min'], [60, 'Every 60 min'], [90, 'Every 90 min']].map(([v, t]) => `<option value="${v}" ${(S.settings.timerCheck == null ? 60 : S.settings.timerCheck) === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>` : `<div class="small mute" style="margin-bottom:10px">Not signed in. Your data lives only on this phone.</div><button class="btn block" data-a="account">☁️ Create account / Sign in</button>`}
     <label class="f" style="margin-top:18px"><span>Safety net</span></label>
     <div class="small mute" id="persist" style="margin-bottom:10px">Checking…</div>
     <div id="snaps"></div>
@@ -679,7 +684,7 @@ const A = {
   startAct: t => { const a = S.activities.find(x => x.name === t.dataset.n); if (a) { closeSheet(); startTimer(a.name, a.layer); } },
   actForm: () => actForm(), pause: () => pauseTimer(),
   snap: async t => { const raw = await IDB.get(t.dataset.k); if (!raw) return toast('Snapshot not found.'); if (!confirm('Restore your data to the snapshot from ' + t.dataset.k.slice(5) + '? Current data will be replaced.')) return; S = hydrate(JSON.parse(raw)); save(); closeSheet(); render(); toast('⏪ Time travel complete.'); },
-  stop: () => stopTimer(), discard: () => { if (confirm('Bin this running timer without saving?')) { S.timer = null; save(); render({ still: true }); } },
+  stop: () => stopTimer(), discard: () => { if (confirm('Bin this running timer without saving?')) { if (typeof timerPush === 'function') timerPush('discard', S.timer); S.timer = null; save(); render({ still: true }); } },
   logForm: t => logForm(t.dataset.id),
   delLog: t => { if (confirm('Delete this entry?')) { S.logs = S.logs.filter(l => l.id !== t.dataset.id); save(); closeSheet(); render({ still: true }); toast('Gone. Like it never happened.'); } },
   ld: t => { ui.logDate = addDays(ui.logDate, +t.dataset.n); render({ dir: +t.dataset.n }); },
@@ -764,6 +769,7 @@ document.addEventListener('input', e => {
     if (t.dataset.j === 'text') { const w = t.value.trim(); $('#wc').textContent = (w ? w.split(/\s+/).length : 0) + ' words'; }
   } else if (t.id === 'jq') { ui.jq = t.value; $('#jlist').innerHTML = jList(); }
   else if (t.dataset.tg) { S.settings.targets = S.settings.targets || {}; S.settings.targets[t.dataset.tg] = +t.value || 0; saveSoon(); }
+  else if (t.id === 'set-tcheck') { S.settings.timerCheck = +t.value; saveSoon(); }
   else if (t.id === 'set-dob') { if (t.value && t.value <= today()) { S.settings.dob = t.value; saveSoon(); } }
   else if (t.id === 'set-name') { S.settings.name = t.value; saveSoon(); }
   else if (t.id === 'set-goal') { S.settings.goal = Math.max(1, +t.value || 6); saveSoon(); }

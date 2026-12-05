@@ -171,6 +171,27 @@ async function testPush() {
   toast(r.ok ? 'Test queued. Lock your phone. It should ring within ~60 seconds.' : '⚠️ Could not queue the test.');
 }
 
+/* ---------- timer on the lock screen (notification-based, replaced as state changes) ---------- */
+async function timerPush(kind, t, x) {
+  if (!AUTH || !S.settings.pushOn || S.settings.timerNotif === false || !t) return;
+  try {
+    const now = Date.now(), uidp = 'timer:' + t.start + ':';
+    await sb('/rest/v1/reminders?sent=eq.false&id=like.timer:*', { method: 'DELETE' });   // drop pending check-ins
+    const rows = [], row = (id, at, title, body) => rows.push({ user_id: AUTH.user.id, id, fire_at: new Date(at).toISOString(), title, body });
+    const el = (typeof elapsed === 'function') ? elapsed(t) : now - t.start;
+    if (kind === 'start' || kind === 'resume') {
+      row(uidp + 'now' + now, now, (kind === 'start' ? '▶ ' : '▶ Back on: ') + t.activity, `${L(t.layer).n} · ${kind === 'start' ? 'started ' + time12(new Date(t.start).toTimeString().slice(0, 5)) : dur(el / 60000) + ' so far'}`);
+      const every = S.settings.timerCheck == null ? 60 : +S.settings.timerCheck;
+      if (every > 0) for (let i = 1; i <= 4; i++) row(uidp + 'chk' + now + ':' + i, now + i * every * 60000, '⏱️ ' + t.activity, `${dur(el / 60000 + i * every)} so far. ${i === 4 ? 'Still going? Tap to check in.' : 'Keep it up 💪'}`);
+    } else if (kind === 'pause') row(uidp + 'now' + now, now, '⏸ ' + t.activity, 'Paused at ' + dur(el / 60000));
+    else if (kind === 'stop') row(uidp + 'now' + now, now, `✔ ${dur(x.mins)} of ${L(t.layer).n} banked`, t.activity);
+    else if (kind === 'discard') row(uidp + 'now' + now, now, '⏹ Timer binned', t.activity);
+    if (!rows.length) return;
+    await sb('/rest/v1/reminders?on_conflict=user_id,id', { method: 'POST', body: rows, headers: { Prefer: 'resolution=merge-duplicates,return=minimal' } });
+    fetch(SB.url + '/functions/v1/send-reminders', { method: 'POST' }).catch(() => { });   // deliver right away instead of waiting for the next minute
+  } catch (e) { /* offline: the timer still works, notification is skipped */ }
+}
+
 /* ---------- UI ---------- */
 function updateCloudUI() {
   const el = $('#cloudstat'); if (!el) return;
@@ -196,6 +217,7 @@ Object.assign(A, {
   account: () => accountSheet('up'), accountMode: t => accountSheet(t.dataset.m),
   syncNow: () => syncNow(true), signOut: () => { if (confirm('Sign out? Your data stays on this phone and in the cloud.')) { signOut(); closeSheet(); render({ still: true }); } },
   enablePush: () => enablePush(), testPush: () => testPush(),
+  timerNotif: t => { S.settings.timerNotif = S.settings.timerNotif === false; save(); t.textContent = S.settings.timerNotif === false ? 'Timer notifications: OFF' : 'Timer notifications: ON'; },
   cloudLater: () => { S.settings.cloudSkip = true; save(); render({ still: true }); },
 });
 
