@@ -1,7 +1,7 @@
 // Network-first: when online you ALWAYS get the newest files; offline falls back to the saved copy.
-const VERSION = 'v11';
+const VERSION = 'v12';
 const CACHE = 'growth-' + VERSION;
-const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'onboarding.js', 'cloud.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
+const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'onboarding.js', 'cloud.js', 'journal.js', 'journal.css', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
   // cache:'reload' skips the browser's 10-minute HTTP cache so we never save stale files

@@ -52,14 +52,15 @@ function collect() {
   S.events.forEach(x => m.set('event:' + x.id, { kind: 'event', id: x.id, data: x }));
   S.activities.forEach(x => m.set('activity:' + x.name, { kind: 'activity', id: x.name, data: x }));
   (S.trash || []).forEach(x => m.set('trash:' + x.id, { kind: 'trash', id: x.id, data: x }));
-  Object.entries(S.journal).forEach(([d, e]) => { if (e && (e.text || e.wins || e.grat || e.lesson || e.mood != null)) m.set('journal:' + d, { kind: 'journal', id: d, data: e }); });
+  S.entries.forEach(x => m.set('entry:' + x.id, { kind: 'entry', id: x.id, data: x }));
+  S.folders.forEach(x => m.set('folder:' + x.id, { kind: 'folder', id: x.id, data: x }));
   const { lastBackup, ...rest } = S.settings; m.set('settings:main', { kind: 'settings', id: 'main', data: rest });
   return m;
 }
 function applyRemote(r) {
-  const K = r.kind, del = r.deleted, arr = { log: 'logs', task: 'tasks', event: 'events' }[K];
+  const K = r.kind, del = r.deleted, arr = { log: 'logs', task: 'tasks', event: 'events', entry: 'entries', folder: 'folders' }[K];
   if (arr) { const i = S[arr].findIndex(x => x.id === r.id); if (del) { if (i >= 0) S[arr].splice(i, 1); } else if (i >= 0) S[arr][i] = r.data; else S[arr].push(r.data); }
-  else if (K === 'journal') { if (del) delete S.journal[r.id]; else S.journal[r.id] = r.data; }
+  else if (K === 'journal') { if (!del) { const e = legacyToEntry(r.id, r.data || {}); if (e && !S.entries.some(x => x.id === e.id)) S.entries.push(e); } }
   else if (K === 'activity') { const i = S.activities.findIndex(a => a.name === r.id); if (del) { if (i >= 0) S.activities.splice(i, 1); } else if (i >= 0) S.activities[i] = r.data; else S.activities.push(r.data); }
   else if (K === 'trash') { S.trash = S.trash || []; const i = S.trash.findIndex(x => x.id === r.id); if (del) { if (i >= 0) S.trash.splice(i, 1); } else if (i >= 0) S.trash[i] = r.data; else S.trash.push(r.data); }
   else if (K === 'settings' && !del) { Object.assign(S.settings, r.data); applyTheme(S.settings.theme); }
@@ -115,6 +116,7 @@ async function syncNow(manual) {
       if (r.ok) sy.backupDay = today();
     }
     sy.last = Date.now(); sy.err = ''; save(true);
+    if (typeof uploadPendingImages === 'function') uploadPendingImages();
     if (changed && !$('#sheet') && !$('#onb') && !(document.activeElement && document.activeElement.matches('input,textarea'))) render({ still: true });
     if ($('#onb') && S.settings.onboarded) { $('#onb').remove(); document.body.classList.remove('lock'); render(); }
     if (manual) toast(changed ? `☁️ Synced. ${changed} update${changed > 1 ? 's' : ''} pulled in.` : '☁️ All synced. Everything matches.');

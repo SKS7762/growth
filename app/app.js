@@ -56,7 +56,7 @@ const OLD_PRESETS = ['Maths lectures', 'Chemistry module', 'Gym', 'Running', 'Me
 const DEF = () => ({
   v: 2,
   settings: { theme: 'midnight', name: '', goal: 6, lastBackup: null, targets: {}, dob: '', onboarded: false },
-  journal: {}, events: [], logs: [], tasks: [], timer: null, notified: {}, activities: [], trash: [], created: Date.now(), sync: { h: {}, u: {}, d: {}, rev: 0, last: 0, backupDay: '', uid: '' },
+  journal: {}, entries: [], folders: [], events: [], logs: [], tasks: [], timer: null, notified: {}, activities: [], trash: [], created: Date.now(), sync: { h: {}, u: {}, d: {}, rev: 0, last: 0, backupDay: '', uid: '' },
 });
 const IDB = {
   db: null,
@@ -67,6 +67,15 @@ const IDB = {
   del(k) { return this.tx('readwrite', s => s.delete(k)).catch(() => { }); },
   keys() { return this.tx('readonly', s => s.getAllKeys()).catch(() => []); },
 };
+function plain(html) {      // inert parse: never runs scripts or loads images
+  try { return (new DOMParser().parseFromString('<!doctype html><body>' + String(html || '').replace(/<\/(p|div|li|h\d|blockquote|figcaption)>/gi, ' $&') + '</body>', 'text/html').body.textContent || '').replace(/\s+/g, ' ').trim(); } catch { return ''; }
+}
+function legacyToEntry(d, j) {
+  const p = t => t && String(t).trim() ? '<p>' + esc(t).replace(/\n/g, '<br>') + '</p>' : '';
+  const html = p(j.text) + (j.wins ? '<h3>🏆 Wins</h3>' + p(j.wins) : '') + (j.grat ? '<h3>🙏 Grateful for</h3>' + p(j.grat) : '') + (j.lesson ? '<h3>🌱 Tomorrow, I’ll try to…</h3>' + p(j.lesson) : '');
+  if (!html && j.mood == null) return null;
+  return { id: 'j' + d, date: d, created: parse(d).getTime() + 12 * 36e5, title: '', html: html || '<p><br></p>', mood: j.mood == null ? null : j.mood, tags: [], skin: 'lined', tpl: 'blank', folder: null, images: [], words: plain(html).split(/\s+/).filter(Boolean).length };
+}
 function hydrate(r) {
   const d = DEF();
   const s = Object.assign(d, r, { settings: Object.assign(d.settings, r.settings) });
@@ -77,6 +86,12 @@ function hydrate(r) {
   }
   if (!s.created) s.created = Date.now();
   s.trash = s.trash || [];
+  s.entries = s.entries || [];
+  s.folders = s.folders || [];
+  if (!s.migrated3) {       // one-time: old per-day journal -> the new entries engine
+    Object.entries(s.journal || {}).forEach(([d, jj]) => { const e = legacyToEntry(d, jj); if (e && !s.entries.some(x => x.id === e.id)) s.entries.push(e); });
+    s.journal = {}; s.migrated3 = true;
+  }
   s.sync = Object.assign({ h: {}, u: {}, d: {}, rev: 0, last: 0, backupDay: '', uid: '' }, s.sync);
   return s;
 }
@@ -115,7 +130,11 @@ function occursOn(e, d) {
 const eventsOn = d => S.events.filter(e => occursOn(e, d)).map(e => ({ ...e, date: d })).sort((a, b) => (a.time || '').localeCompare(b.time || ''));
 const upcoming = (from, n) => { const out = []; for (let i = 1; i <= 90 && out.length < n; i++) out.push(...eventsOn(addDays(from, i))); return out.slice(0, n); };
 const rangeDays = n => Array.from({ length: n }, (_, i) => addDays(today(), -(n - 1 - i)));
-const activeDay = d => minsOn(d) > 0 || (S.journal[d] && (S.journal[d].text || S.journal[d].mood != null)) || S.tasks.some(t => t.done && t.scope === 'day' && t.key === d);
+const entriesOn = d => S.entries.filter(e => e.date === d);
+const dayJournaled = d => entriesOn(d).some(e => e.words > 0 || (e.images || []).some(i => String(e.html).includes(i.id)));
+const dayMood = d => { const m = entriesOn(d).filter(e => e.mood != null).sort((a, b) => b.created - a.created)[0]; return m ? m.mood : null; };
+const entrySnip = e => ((e.title ? e.title + ' — ' : '') + plain(e.html)).slice(0, 160) || 'A photo moment';
+const activeDay = d => minsOn(d) > 0 || dayJournaled(d) || dayMood(d) != null || S.tasks.some(t => t.done && t.scope === 'day' && t.key === d);
 function streak() {
   let d = today(), n = 0;
   if (!activeDay(d)) d = addDays(d, -1);
@@ -258,7 +277,7 @@ function cloudNudge() {
     <div class="row" style="gap:10px;margin-top:12px"><button class="btn grow" data-a="account">Set it up</button><button class="btn ghost" data-a="cloudLater">Later</button></div></div>`;
 }
 function backupNudge() {
-  if (!S.logs.length && !Object.keys(S.journal).length) return '';
+  if (!S.logs.length && !S.entries.length) return '';
   const last = S.settings.lastBackup || 0, age = Date.now() - last, since = Date.now() - (S.created || Date.now());
   if (last && age < 7 * 864e5) return '';
   if (!last && since < 3 * 864e5) return '';
@@ -303,7 +322,7 @@ function vToday() {
   const d = today(), tot = minsOn(d), goal = Math.max(1, S.settings.goal) * 60;
   const tasks = tasksFor('day', d), done = tasks.filter(t => t.done).length;
   const wk = tasksFor('week', weekStart(d)), wdone = wk.filter(t => t.done).length;
-  const evs = eventsOn(d), up = upcoming(d, 3), je = S.journal[d], st = streak();
+  const evs = eventsOn(d), up = upcoming(d, 3), je = entriesOn(d).sort((a, b) => b.created - a.created)[0], st = streak();
   const open = tasks.filter(t => !t.done).slice(0, 5);
   const name = S.settings.name ? `, ${esc(S.settings.name.split(' ')[0])}` : '';
   const title = isBirthday() ? `Happy birthday${name}! 🎂` : `${greeting()}${name}`;
@@ -318,9 +337,9 @@ function vToday() {
       `<div class="empty" style="padding:12px"><span class="e">${tasks.length ? '🎉' : '🫥'}</span>${tasks.length ? 'Everything done. Go touch grass.' : 'Nothing planned. Add one tiny task?'}</div>`}
       ${wk.length ? `<hr><div class="small mute">This week’s big goals: ${wdone}/${wk.length}</div><div class="bar" style="margin-top:8px"><i style="width:${wdone / wk.length * 100}%"></i></div>` : ''}</div>` +
     `<div class="card"><h3>Coming up <a data-a="go" data-t="plan">Calendar</a></h3>${evs.concat(up).length ? evs.concat(up).map(evRow(false)).join('') : `<div class="empty" style="padding:12px"><span class="e">🏝️</span>Nothing scheduled. Suspiciously free.</div>`}</div>` +
-    `<div class="card" data-a="go" data-t="journal" style="cursor:pointer"><h3>Journal</h3>${je && (je.text || je.mood != null) ?
-      `<div class="row"><div style="font-size:34px">${je.mood != null ? MOODS[je.mood] : '📓'}</div><div class="grow small mute" style="display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden">${esc(je.text || 'Mood logged. Tap to say more.')}</div></div>` :
-      `<div class="row"><div style="font-size:34px">✍️</div><div class="grow"><b>How’s the vibe?</b><div class="small mute">Two minutes of writing beats two hours of overthinking.</div></div></div>`}</div>`;
+    `<div class="card" data-a="${je ? 'jopen' : 'jnew'}" data-id="${je ? je.id : ''}" style="cursor:pointer"><h3>Journal <a data-a="go" data-t="journal">All entries</a></h3>${je ?
+      `<div class="row"><div style="font-size:34px">${je.mood != null ? MOODS[je.mood] : '📓'}</div><div class="grow small mute" style="display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden">${esc(entrySnip(je))}</div></div>` :
+      `<div class="row"><div style="font-size:34px">✍️</div><div class="grow"><b>How’s the vibe?</b><div class="small mute">Tap to write. Photos, links, the whole notebook.</div></div></div>`}</div>`;
 }
 
 function evRow(showDate = true) {
@@ -329,33 +348,7 @@ function evRow(showDate = true) {
     <div class="grow"><div class="t ellip">${esc(e.title)}</div>${e.note ? `<div class="small mute ellip">${esc(e.note)}</div>` : ''}</div>${e.repeat ? '<span title="Repeats">🔁</span>' : ''}${e.remind !== '' && e.remind != null ? '<span title="Reminder">🔔</span>' : ''}</div>`;
 }
 
-const J_HINTS = ['What happened? What are you feeling? What do you want to remember?', 'Brain dump zone. Typos welcome.', 'Today’s plot, in your own words…', 'What would you tell a friend about today?'];
-function vJournal() {
-  const d = ui.jDate, j = S.journal[d] || {};
-  const dates = Object.keys(S.journal).filter(k => { const e = S.journal[k]; return e.text || e.wins || e.grat || e.lesson; });
-  return head('Journal', pick(SUBS.journal)) +
-    `<div class="row between" style="margin-bottom:14px"><button class="icon-btn" data-a="jd" data-n="-1">‹</button>
-      <div style="text-align:center"><b style="font-family:var(--fh);font-size:18px">${niceDate(d)}</b><div class="small mute">${fmt(d, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</div></div>
-      <button class="icon-btn" data-a="jd" data-n="1">›</button></div>
-    <div class="card"><h3>Mood check <span class="saved" id="saved"></span></h3><div class="moods">${MOODS.map((m, i) => `<button data-a="mood" data-i="${i}" class="${j.mood === i ? 'on' : ''}">${m}</button>`).join('')}</div><div class="moodline" id="moodline">${j.mood != null ? MOOD_LINES[j.mood] : 'Tap one. No wrong answers.'}</div></div>
-    <div class="card"><h3>Your day</h3><textarea id="j-text" data-j="text" placeholder="${pick(J_HINTS)}" style="min-height:170px">${esc(j.text || '')}</textarea>
-      <div class="small mute" id="wc" style="margin-top:6px;text-align:right">${(j.text || '').trim() ? j.text.trim().split(/\s+/).length : 0} words</div></div>
-    <div class="card"><h3>The quick reflect</h3>
-      <label class="f"><span>🏆 Wins (even tiny ones)</span><textarea data-j="wins" style="min-height:70px" placeholder="Getting out of bed counts.">${esc(j.wins || '')}</textarea></label>
-      <label class="f"><span>🙏 Grateful for</span><textarea data-j="grat" style="min-height:70px" placeholder="Three things. Coffee is allowed.">${esc(j.grat || '')}</textarea></label>
-      <label class="f" style="margin:0"><span>🌱 Tomorrow, I’ll try to…</span><textarea data-j="lesson" style="min-height:70px" placeholder="One adjustment. Just one.">${esc(j.lesson || '')}</textarea></label></div>
-    <div class="card"><h3>Past chapters (${dates.length})</h3><input type="search" id="jq" placeholder="Search your own brain…" value="${esc(ui.jq)}"><div id="jlist" style="margin-top:6px">${jList()}</div></div>`;
-}
-function jList() {
-  const q = ui.jq.toLowerCase();
-  const rows = Object.keys(S.journal).filter(k => {
-    const e = S.journal[k]; const all = [e.text, e.wins, e.grat, e.lesson].join(' ');
-    return all.trim() && (!q || all.toLowerCase().includes(q));
-  }).sort().reverse().slice(0, 60);
-  if (!rows.length) return `<div class="empty"><span class="e">${q ? '🔍' : '📖'}</span>${q ? 'Nothing matches. Your past self was quieter than expected.' : 'Your future memoir is waiting for chapter one.'}</div>`;
-  return rows.map(k => { const e = S.journal[k]; return `<div class="item" data-a="jopen" data-d="${k}" style="cursor:pointer"><div style="font-size:26px">${e.mood != null ? MOODS[e.mood] : '📝'}</div>
-    <div class="grow"><div class="t">${fmt(k, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}</div><div class="small mute ellip">${esc((e.text || e.wins || e.grat || e.lesson).replace(/\n/g, ' '))}</div></div></div>`; }).join('');
-}
+function vJournal() { return typeof jView === 'function' ? jView() : '<div class="empty"><span class="e">📓</span>Loading your notebook…</div>'; }
 
 function vTime() {
   const d = ui.logDate, logs = logsOn(d), tot = minsOn(d);
@@ -378,7 +371,7 @@ function vPlan() {
   const rest = (7 - (off + nd) % 7) % 7;
   for (let i = 1; i <= rest; i++) cells += cell(ymd(new Date(y, m, i)), true);
   function cell(d, o) {
-    const ev = S.events.some(e => occursOn(e, d)), j = S.journal[d] && S.journal[d].text;
+    const ev = S.events.some(e => occursOn(e, d)), j = dayJournaled(d);
     return `<button class="d ${o ? 'o' : ''} ${d === today() ? 't' : ''} ${d === ui.sel ? 's' : ''}" data-a="sel" data-d="${d}">${+d.slice(8)}<span class="dots">${ev ? '<i></i>' : ''}${j ? '<i class="j"></i>' : ''}</span></button>`;
   }
   const evs = eventsOn(ui.sel), up = upcoming(ui.sel, 5);
@@ -425,9 +418,9 @@ function vInsights() {
   const topA = Object.entries(ac).sort((x, y) => y[1].m - x[1].m).slice(0, 6);
   const tk = S.tasks.filter(t => t.scope === 'day' && t.key >= a && t.key <= b);
   const tdone = tk.filter(t => t.done).length;
-  const moods = days.map(d => S.journal[d] && S.journal[d].mood);
+  const moods = days.map(dayMood);
   const mv = moods.filter(x => x != null);
-  const jn = days.filter(d => S.journal[d] && S.journal[d].text).length;
+  const jn = days.filter(dayJournaled).length;
   return head('Stats', pick(SUBS.insights)) +
     `<div class="seg">${[[7, '7 days'], [30, '30 days'], [90, '90 days']].map(([v, t]) => `<button data-a="range" data-n="${v}" class="${n === v ? 'on' : ''}">${t}</button>`).join('')}</div>
     <div class="grid2" style="margin-bottom:14px">
@@ -513,6 +506,7 @@ function render(opt = {}) {
   window.scrollTo(0, opt.still ? y : 0);
   renderTabs();
   $$('textarea').forEach(autoGrow);
+  if (typeof afterRender === 'function') afterRender();
 }
 function go(t) {
   if (t === ui.tab) return;
@@ -652,7 +646,7 @@ function settingsSheet() {
     <input type="file" id="imp" accept="application/json,.json" hidden>
     <button class="btn ghost block" data-a="tour" style="margin-top:12px">▶ Replay the intro tour</button>
     <button class="btn danger block" data-a="wipe" style="margin-top:12px">Erase everything</button>
-    <div class="small mute" style="text-align:center;margin-top:18px">Growth · build v11 · made with questionable amounts of coffee</div>`));
+    <div class="small mute" style="text-align:center;margin-top:18px">Growth · build v12 · made with questionable amounts of coffee</div>`));
 }
 
 /* ============================================================
@@ -732,9 +726,6 @@ const A = {
   logForm: t => logForm(t.dataset.id),
   delLog: t => { if (confirm('Delete this entry?')) { S.logs = S.logs.filter(l => l.id !== t.dataset.id); save(); closeSheet(); render({ still: true }); toast('Gone. Like it never happened.'); } },
   ld: t => { ui.logDate = addDays(ui.logDate, +t.dataset.n); render({ dir: +t.dataset.n }); },
-  jd: t => { ui.jDate = addDays(ui.jDate, +t.dataset.n); render({ dir: +t.dataset.n }); },
-  jopen: t => { ui.jDate = t.dataset.d; render(); },
-  mood: t => { const j = S.journal[ui.jDate] = S.journal[ui.jDate] || {}; const i = +t.dataset.i; j.mood = j.mood === i ? null : i; save(); $$('.moods button').forEach((b, k) => b.classList.toggle('on', j.mood === k)); $('#moodline').textContent = j.mood != null ? MOOD_LINES[j.mood] : 'Tap one. No wrong answers.'; flashSaved(); },
   sel: t => { ui.sel = t.dataset.d; ui.cal = ui.sel.slice(0, 7); render({ still: true }); },
   cm: t => { const [y, m] = ui.cal.split('-').map(Number); const d = new Date(y, m - 1 + +t.dataset.n, 1); ui.cal = `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; render({ dir: +t.dataset.n }); },
   evForm: () => evForm(), editEv: t => evForm(t.dataset.id),
@@ -818,11 +809,7 @@ document.addEventListener('submit', e => {
 
 document.addEventListener('input', e => {
   const t = e.target;
-  if (t.dataset.j) {
-    const j = S.journal[ui.jDate] = S.journal[ui.jDate] || {};
-    j[t.dataset.j] = t.value; autoGrow(t); saveSoon(); flashSaved();
-    if (t.dataset.j === 'text') { const w = t.value.trim(); $('#wc').textContent = (w ? w.split(/\s+/).length : 0) + ' words'; }
-  } else if (t.id === 'jq') { ui.jq = t.value; $('#jlist').innerHTML = jList(); }
+  if (t.id === 'jq') { ui.jq = t.value; if (typeof jListHtml === 'function') { $('#jlist').innerHTML = jListHtml(); if (typeof afterRender === 'function') afterRender(); } }
   else if (t.dataset.tg) { S.settings.targets = S.settings.targets || {}; S.settings.targets[t.dataset.tg] = +t.value || 0; saveSoon(); }
   else if (t.id === 'set-tcheck') { S.settings.timerCheck = +t.value; saveSoon(); }
   else if (t.id === 'set-dob') { if (t.value && t.value <= today()) { S.settings.dob = t.value; saveSoon(); } }
@@ -840,8 +827,8 @@ document.addEventListener('change', e => {
     try {
       const d = JSON.parse(r.result);
       if (!d || typeof d !== 'object' || !Array.isArray(d.logs) || !d.settings) throw 0;
-      if (!confirm(`Replace everything on this phone with this backup?\n(${d.logs.length} time entries, ${Object.keys(d.journal || {}).length} journal days)`)) return;
-      const b = DEF(); S = Object.assign(b, d, { settings: Object.assign(b.settings, d.settings), migrated2: true }); save();
+      if (!confirm(`Replace everything on this phone with this backup?\n(${d.logs.length} time entries, ${(d.entries || []).length + Object.keys(d.journal || {}).length} journal entries)`)) return;
+      S = hydrate(d); save();
       applyTheme(S.settings.theme); closeSheet(); render(); toast('✔ Backup restored. Welcome back.');
     } catch { toast('⚠️ That file isn’t a valid backup.'); }
   };
