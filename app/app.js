@@ -100,7 +100,7 @@ let S = (() => {
 })();
 let saveT;
 let lastSnap = 0;
-const authed = () => typeof AUTH !== 'undefined' && !!AUTH;
+const authed = () => typeof AUTH !== 'undefined' && !!AUTH && !AUTH.needsLogin;
 const save = noSync => {
   const json = JSON.stringify(S);
   try { localStorage.setItem(KEY, json); } catch { toast('⚠️ Storage is full. Export a backup, stat.'); }
@@ -272,10 +272,27 @@ function ideasBlock() {
 }
 const elapsed = t => (t.pausedAt || Date.now()) - t.start - (t.paused || 0);
 function cloudNudge() {
-  if (authed() || S.settings.cloudSkip || !S.settings.onboarded) return '';
+  if (authed() || !S.settings.onboarded) return '';
+  const expired = typeof AUTH !== 'undefined' && AUTH && AUTH.needsLogin;
+  if (expired || S.settings.hadAccount) return `<div class="card"><div class="row"><div style="font-size:30px">🔐</div><div class="grow"><b>Please sign in again</b><div class="small mute">Your session ended, but nothing is lost. Everything is safe on this phone and in your cloud. Sign in to resume syncing.</div></div></div>
+    <button class="btn block" data-a="reconnect" style="margin-top:12px">Sign in</button></div>`;
+  if (S.settings.cloudSkip) return '';
   return `<div class="card"><div class="row"><div style="font-size:30px">☁️</div><div class="grow"><b>Put your life in the cloud</b><div class="small mute">A free account backs everything up, syncs phones, and makes reminders actually ring.</div></div></div>
     <div class="row" style="gap:10px;margin-top:12px"><button class="btn grow" data-a="account">Set it up</button><button class="btn ghost" data-a="cloudLater">Later</button></div></div>`;
 }
+function usageNudge() {
+  const out = [];
+  const lv = authed() && typeof usageLevel === 'function' ? usageLevel() : null;
+  if (lv && (lv.level === 'warn' || lv.level === 'critical')) {
+    const which = lv.sto >= lv.db ? 'photo storage' : 'database', pct = Math.round(Math.max(lv.db, lv.sto) * 100);
+    out.push(`<div class="card" style="border-color:${lv.level === 'critical' ? '#ff4d5e' : '#ffb84d'}"><div class="row"><div style="font-size:30px">${lv.level === 'critical' ? '🚨' : '⚠️'}</div><div class="grow"><b>Cloud ${which} is ${pct}% full</b><div class="small mute">${lv.level === 'critical' ? 'New data may stop syncing soon.' : 'Still fine, but filling up.'} Options: export a backup now, upgrade the Supabase plan, or ask Claude Code to move photos to cheaper storage.</div></div></div>
+      <div class="row" style="gap:10px;margin-top:12px"><button class="btn grow" data-a="export">Export backup</button><button class="btn ghost" data-a="${S.settings.dev ? 'devPanel' : 'settings'}">Details</button></div></div>`);
+  }
+  const loc = JSON.stringify(S).length / 5e6;
+  if (loc > .7) out.push(`<div class="card" style="border-color:#ffb84d"><div class="row"><div style="font-size:30px">📱</div><div class="grow"><b>This phone's notebook is ${Math.round(loc * 100)}% full</b><div class="small mute">The browser limits app data to about 5 MB. Your cloud copy is safe. Export a backup, and ask Claude Code to move storage to the bigger on-device database.</div></div></div><button class="btn block" data-a="export" style="margin-top:12px">Export backup</button></div>`);
+  return out.join('');
+}
+const devBoxHtml = () => `<button class="btn ghost block" data-a="devToggle">🛠️ Developer mode: ${S.settings.dev ? 'ON' : 'OFF'}</button>${S.settings.dev ? '<button class="btn ghost block" data-a="devPanel" style="margin-top:10px">📊 Cloud usage & diagnostics</button>' : ''}`;
 function backupNudge() {
   if (!S.logs.length && !S.entries.length) return '';
   const last = S.settings.lastBackup || 0, age = Date.now() - last, since = Date.now() - (S.created || Date.now());
@@ -331,7 +348,7 @@ function vToday() {
       <div class="grow"><div style="font-family:var(--fh);font-weight:800;font-size:21px;line-height:1.15">${tot >= goal ? 'Goal smashed 🔥' : tot > 0 ? 'Momentum: loading' : 'Blank slate energy'}</div>
       <div class="small mute" style="margin-top:6px">${st ? `🔥 ${st}-day streak${st > 6 ? ' (unhinged, respect)' : ''}` : 'No streak yet. Start one today.'}</div>
       <div class="small mute" style="margin-top:2px">${tasks.length ? `${done}/${tasks.length} tasks tamed` : 'No tasks. Bold strategy.'}</div></div></div></div>` +
-    `<div class="quip">${quip(tot, goal)}</div>` + backupNudge() + cloudNudge() + timerCard() + targetsCard() +
+    `<div class="quip">${quip(tot, goal)}</div>` + backupNudge() + cloudNudge() + usageNudge() + timerCard() + targetsCard() +
     `<div class="card"><h3>Today’s layers <a data-a="go" data-t="insights">Stats</a></h3>${layerBars(layerMins(d, d))}</div>` +
     `<div class="card"><h3>To-do today <a data-a="go" data-t="tasks">Open</a></h3>${open.length ? open.map(t => `<div class="item task"><button class="check" data-a="tick" data-id="${t.id}">✓</button><div class="t grow">${esc(t.text)}</div></div>`).join('') :
       `<div class="empty" style="padding:12px"><span class="e">${tasks.length ? '🎉' : '🫥'}</span>${tasks.length ? 'Everything done. Go touch grass.' : 'Nothing planned. Add one tiny task?'}</div>`}
@@ -637,6 +654,8 @@ function settingsSheet() {
     <label class="f" style="margin-top:14px"><span>Running timer on your lock screen</span></label>
     <button class="btn ghost block" data-a="timerNotif">Timer notifications: ${S.settings.timerNotif === false ? 'OFF' : 'ON'}</button>
     <label class="f" style="margin-top:10px"><span>Check-in nudge while a timer runs</span><select id="set-tcheck">${[[0, 'Never'], [30, 'Every 30 min'], [60, 'Every 60 min'], [90, 'Every 90 min']].map(([v, t]) => `<option value="${v}" ${(S.settings.timerCheck == null ? 60 : S.settings.timerCheck) === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>` : `<div class="small mute" style="margin-bottom:10px">Not signed in. Your data lives only on this phone.</div><button class="btn block" data-a="account">☁️ Create account / Sign in</button>`}
+    <label class="f" style="margin-top:18px"><span>Developer</span></label>
+    <div id="devbox">${devBoxHtml()}</div>
     <label class="f" style="margin-top:18px"><span>Safety net</span></label>
     <div class="small mute" id="persist" style="margin-bottom:10px">Checking…</div>
     <div id="snaps"></div>
@@ -646,7 +665,7 @@ function settingsSheet() {
     <input type="file" id="imp" accept="application/json,.json" hidden>
     <button class="btn ghost block" data-a="tour" style="margin-top:12px">▶ Replay the intro tour</button>
     <button class="btn danger block" data-a="wipe" style="margin-top:12px">Erase everything</button>
-    <div class="small mute" style="text-align:center;margin-top:18px">Growth · build v12 · made with questionable amounts of coffee</div>`));
+    <div class="small mute" style="text-align:center;margin-top:18px">Growth · build v13 · made with questionable amounts of coffee</div>`));
 }
 
 /* ============================================================

@@ -8,18 +8,43 @@
 const SB = { url: 'https://musrwqmwvvqqbzqbsgyp.supabase.co', key: 'sb_publishable_4awGIQFwwJV2QMa-k9TScg_ieR02HDo' };
 const AUTHKEY = 'growth-auth';
 let AUTH = (() => { try { return JSON.parse(localStorage.getItem(AUTHKEY)); } catch { return null; } })();
-const saveAuth = () => AUTH ? localStorage.setItem(AUTHKEY, JSON.stringify(AUTH)) : localStorage.removeItem(AUTHKEY);
+const saveAuth = () => {
+  if (AUTH) { const j = JSON.stringify(AUTH); localStorage.setItem(AUTHKEY, j); IDB.put('auth', j); }   // two copies, so one wipe can't sign you out
+  else { localStorage.removeItem(AUTHKEY); IDB.del('auth'); }
+};
+(async () => {          // if the main copy of the session vanished, restore it from the hidden copy
+  if (AUTH) return;
+  try { const raw = await IDB.get('auth'); if (raw) { AUTH = JSON.parse(raw); localStorage.setItem(AUTHKEY, raw); if (typeof render === 'function') render({ still: true }); setTimeout(() => syncNow(), 300); } } catch { }
+})();
 
 /* ---------- auth ---------- */
 function setSession(d) {
   AUTH = { access_token: d.access_token, refresh_token: d.refresh_token, expires_at: d.expires_at || Math.floor(Date.now() / 1000) + d.expires_in, user: { id: d.user.id, email: d.user.email } };
+  if (S && S.settings) { S.settings.hadAccount = true; S.settings.accountEmail = d.user.email; }
   saveAuth();
 }
+let refreshing = null;
+const reloadAuth = () => { try { const s = JSON.parse(localStorage.getItem(AUTHKEY)); if (s) AUTH = s; } catch { } };
+async function doRefresh() {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let r;
+    try { r = await fetch(SB.url + '/auth/v1/token?grant_type=refresh_token', { method: 'POST', headers: { apikey: SB.key, 'Content-Type': 'application/json' }, body: JSON.stringify({ refresh_token: AUTH.refresh_token }) }); }
+    catch { throw new Error('You appear to be offline. Will retry.'); }                   // network trouble NEVER signs you out
+    if (r.ok) { setSession(await r.json()); return; }
+    if (r.status >= 500 || r.status === 429 || r.status === 408) throw new Error('The server is busy. Will retry.');   // neither does a busy server
+    const before = AUTH.refresh_token; reloadAuth();                                       // another tab may have just refreshed
+    if (AUTH.refresh_token !== before && AUTH.expires_at * 1000 - Date.now() > 60000) return;
+    if (AUTH.refresh_token === before) break;
+  }
+  AUTH.needsLogin = true; saveAuth();               // keep the email so we can offer a one-tap re-login, never pretend you were never signed in
+  throw new Error('Session expired. Please sign in again.');
+}
 async function ensureToken() {
-  if (!AUTH || AUTH.expires_at * 1000 - Date.now() > 60000) return;
-  const r = await fetch(SB.url + '/auth/v1/token?grant_type=refresh_token', { method: 'POST', headers: { apikey: SB.key, 'Content-Type': 'application/json' }, body: JSON.stringify({ refresh_token: AUTH.refresh_token }) });
-  if (!r.ok) { if (r.status === 400 || r.status === 401) { AUTH = null; saveAuth(); } throw new Error('Session expired. Please sign in again.'); }
-  setSession(await r.json());
+  if (!AUTH) return;
+  if (AUTH.needsLogin) throw new Error('Session expired. Please sign in again.');
+  if (AUTH.expires_at * 1000 - Date.now() > 60000) return;
+  if (!refreshing) refreshing = doRefresh().finally(() => { refreshing = null; });   // one refresh at a time, shared by everyone who asks
+  return refreshing;
 }
 async function sb(path, { method = 'GET', body, headers = {} } = {}) {
   await ensureToken();
@@ -40,7 +65,7 @@ async function cloudAuth(mode, email, password) {
   S.sync.uid = AUTH.user.id; save(true);
   await syncNow(true);
 }
-function signOut() { AUTH = null; saveAuth(); toast('Signed out. Your data stays on this phone.'); }
+function signOut() { AUTH = null; saveAuth(); S.settings.hadAccount = false; save(true); toast('Signed out. Your data stays on this phone.'); }
 
 /* ---------- record model ---------- */
 const stable = v => JSON.stringify(v, (k, x) => x && typeof x === 'object' && !Array.isArray(x) ? Object.keys(x).sort().reduce((o, kk) => (o[kk] = x[kk], o), {}) : x);
@@ -252,7 +277,7 @@ function updateCloudUI() {
 function accountSheet(mode) {
   mode = mode || 'up';
   sheet(`<h2>${mode === 'up' ? 'Create your account' : 'Welcome back'}</h2><p class="lead">${mode === 'up' ? 'One login keeps everything safe in the cloud: new phone, lost phone, same life.' : 'Sign in and your data walks right back in.'}</p>
-    <form data-form="auth" data-m="${mode}"><label class="f"><span>Email</span><input type="email" name="email" autocomplete="email" autocapitalize="none" placeholder="you@email.com" required style="width:100%;background:rgba(var(--ink),.06);border:1px solid var(--line);border-radius:calc(var(--r)*.62);padding:13px 15px;font-size:16px;min-height:48px;outline:none"></label>
+    <form data-form="auth" data-m="${mode}"><label class="f"><span>Email</span><input type="email" name="email" autocomplete="email" autocapitalize="none" placeholder="you@email.com" value="${esc(S.settings.accountEmail || '')}" required style="width:100%;background:rgba(var(--ink),.06);border:1px solid var(--line);border-radius:calc(var(--r)*.62);padding:13px 15px;font-size:16px;min-height:48px;outline:none"></label>
     <label class="f"><span>Password (6+ characters)</span><input type="password" name="password" autocomplete="${mode === 'up' ? 'new-password' : 'current-password'}" placeholder="Something only you know" required minlength="6" style="width:100%;background:rgba(var(--ink),.06);border:1px solid var(--line);border-radius:calc(var(--r)*.62);padding:13px 15px;font-size:16px;min-height:48px;outline:none"></label>
     <button class="btn block" type="submit">${mode === 'up' ? 'Create account' : 'Sign in'}</button></form>
     <button class="link" data-a="accountMode" data-m="${mode === 'up' ? 'in' : 'up'}" style="display:block;margin:16px auto 0">${mode === 'up' ? 'Already have an account? Sign in' : 'New here? Create an account'}</button>`);
@@ -316,3 +341,68 @@ Object.assign(A, {
     toast(`♻️ “${name}” is back${t.dataset.l ? '' : ' (layer set to Study. Change it by re-adding if needed)'}.`);
   },
 });
+
+
+/* ---------- cloud usage, storage warnings, developer mode ---------- */
+const fmtB = n => { n = +n || 0; return n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB'; };
+const usageLimits = () => ({ db: (S.settings.limDb || 500) * 1048576, sto: (S.settings.limSto || 1024) * 1048576 });
+async function checkUsage(force) {
+  if (!authed()) return null;
+  const sy = S.sync;
+  if (!force && sy.usage && Date.now() - sy.usage.fetched < 6 * 3600e3) return sy.usage;
+  try {
+    const r = await sb('/rest/v1/rpc/usage_stats', { method: 'POST', body: {} });
+    if (!r.ok) throw new Error('usage ' + r.status);
+    sy.usage = { ...(await r.json()), fetched: Date.now() }; save(true);
+    return sy.usage;
+  } catch { return sy.usage || null; }
+}
+function usageLevel() {
+  const u = S.sync.usage; if (!u) return null;
+  const L = usageLimits(), db = u.db_bytes / L.db, sto = u.storage_bytes_all / L.sto, worst = Math.max(db, sto);
+  return { db, sto, worst, level: worst >= .95 ? 'critical' : worst >= .8 ? 'warn' : worst >= .65 ? 'watch' : 'ok' };
+}
+const localChars = () => { try { return JSON.stringify(S).length; } catch { return 0; } };
+const bar2 = (p, c) => `<div class="bar" style="--c:${c};margin:6px 0 4px"><i style="width:${Math.min(100, p * 100)}%"></i></div>`;
+const lvlColor = p => p >= .95 ? '#ff4d5e' : p >= .8 ? '#ffb84d' : 'var(--acc)';
+async function devSheet() {
+  sheet(`<h2>Developer panel</h2><p class="lead">Live numbers straight from your Supabase project and this phone.</p><div id="devbody"><div class="empty" style="padding:18px">Fetching…</div></div>`);
+  await devRender(true);
+}
+async function devRender(force) {
+  const el = $('#devbody'); if (!el) return;
+  const u = await checkUsage(force), L = usageLimits(), sy = S.sync;
+  let est = null; try { est = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate() : null; } catch { }
+  let persisted = false; try { persisted = navigator.storage && navigator.storage.persisted ? await navigator.storage.persisted() : false; } catch { }
+  const row = (k, v) => `<div class="row between small" style="padding:5px 0"><span class="mute">${k}</span><b style="text-align:right">${v}</b></div>`;
+  const pendingImgs = S.entries.reduce((n, e) => n + (e.images || []).filter(m => !m.up).length, 0), loc = localChars() / 5e6;
+  const lv = usageLevel();
+  el.innerHTML = (u ? `<div class="card" style="margin:0 0 12px"><h3>☁️ Cloud (Supabase)</h3>
+      <div class="small">Database <b>${fmtB(u.db_bytes)}</b> of ${fmtB(L.db)} · ${(u.db_bytes / L.db * 100).toFixed(1)}%</div>${bar2(u.db_bytes / L.db, lvlColor(u.db_bytes / L.db))}
+      <div class="small" style="margin-top:10px">File storage (all photos) <b>${fmtB(u.storage_bytes_all)}</b> of ${fmtB(L.sto)} · ${(u.storage_bytes_all / L.sto * 100).toFixed(1)}%</div>${bar2(u.storage_bytes_all / L.sto, lvlColor(u.storage_bytes_all / L.sto))}
+      <div class="small mute" style="margin-top:8px">${lv && lv.level === 'ok' ? '✅ Plenty of room.' : lv && lv.level === 'watch' ? '👀 Getting there. Nothing to do yet.' : '⚠️ Running low. See advice on the Today tab.'} Estimated headroom: <b>${fmtB(Math.min(L.db - u.db_bytes, L.sto - u.storage_bytes_all))}</b> on the tighter limit.</div></div>
+    <div class="card" style="margin:0 0 12px"><h3>🗃️ Your data in the cloud</h3>${row('Records (pages, logs, tasks…)', u.records.toLocaleString() + ' · ' + fmtB(u.records_bytes))}${row('Daily backups', u.backups + ' · ' + fmtB(u.backups_bytes))}${row('Photos', u.photos + ' · ' + fmtB(u.photos_bytes))}${row('Reminders waiting', u.reminders_pending)}${row('Phones registered for push', u.push_phones)}${row('Measured', new Date(u.fetched).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))}</div>`
+    : `<div class="card" style="margin:0 0 12px"><h3>☁️ Cloud (Supabase)</h3><div class="small mute">${authed() ? 'Couldn’t read cloud usage right now. Check your connection and refresh.' : 'Sign in to see cloud usage.'}</div></div>`) +
+    `<div class="card" style="margin:0 0 12px"><h3>📱 This phone</h3>
+      <div class="small">App data <b>${fmtB(localChars() * 2)}</b> of ~5 MB browser limit · ${(loc * 100).toFixed(1)}%</div>${bar2(loc, lvlColor(loc))}
+      ${est ? row('Total site storage (incl. photos)', fmtB(est.usage) + ' of ' + fmtB(est.quota)) : ''}${row('Protected from clean-up', persisted ? 'Yes 🔒' : 'Standard')}${row('Photos waiting to upload', pendingImgs)}</div>
+    <div class="card" style="margin:0 0 12px"><h3>🔐 Session & sync</h3>${row('Signed in as', authed() ? esc(AUTH.user.email) : AUTH && AUTH.needsLogin ? 'Expired · ' + esc(AUTH.user.email) : 'Not signed in')}${authed() ? row('Access key renews', new Date(AUTH.expires_at * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + ' (automatic)') : ''}${row('Last sync', sy.last ? new Date(sy.last).toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : 'never')}${row('Changes waiting to upload', Object.keys(sy.d || {}).length)}${row('Last sync error', sy.err ? esc(sy.err) : 'none')}${row('Build', 'v13')}</div>
+    <div class="card" style="margin:0 0 12px"><h3>⚙️ Plan limits used for warnings</h3><div class="grid2">
+      <label class="f" style="margin:0"><span>Database (MB)</span><input type="number" min="50" step="50" data-lim="limDb" value="${S.settings.limDb || 500}" inputmode="numeric"></label>
+      <label class="f" style="margin:0"><span>File storage (MB)</span><input type="number" min="100" step="100" data-lim="limSto" value="${S.settings.limSto || 1024}" inputmode="numeric"></label></div>
+      <div class="small mute" style="margin-top:8px">Defaults are the Supabase Free plan (500 MB database, 1 GB files). If you upgrade, raise these.</div></div>
+    <div class="grid2"><button class="btn ghost" data-a="devRefresh">↻ Refresh</button><button class="btn ghost" data-a="devResync">Re-pull everything</button></div>`;
+}
+Object.assign(A, {
+  devToggle: () => { S.settings.dev = !S.settings.dev; save(); const b = $('#devbox'); if (b) b.innerHTML = devBoxHtml(); toast(S.settings.dev ? '🛠️ Developer mode ON' : 'Developer mode off'); },
+  devPanel: () => devSheet(), devRefresh: () => devRender(true),
+  devResync: () => { S.sync.rev = 0; toast('Pulling everything fresh…'); syncNow(true); },
+  reconnect: () => accountSheet('in'),
+});
+document.addEventListener('input', e => { const t = e.target; if (t.dataset && t.dataset.lim) { S.settings[t.dataset.lim] = Math.max(1, +t.value || 0) || undefined; saveSoon(); } });
+
+/* keep the session warm, and redraw now that we know who is signed in */
+setInterval(() => { if (AUTH && !AUTH.needsLogin && !document.hidden) ensureToken().catch(() => { }); }, 10 * 60000);
+setInterval(() => { if (authed() && !document.hidden) checkUsage().then(() => { if (!$('#sheet') && !$('#onb') && !(document.activeElement && document.activeElement.matches('input,textarea'))) render({ still: true }); }); }, 6 * 3600e3);
+if (authed()) setTimeout(() => checkUsage().then(() => { if (!$('#sheet') && !$('#onb') && ui.tab === 'today') render({ still: true }); }), 2500);
+if (typeof render === 'function') render({ still: true });

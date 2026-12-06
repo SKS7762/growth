@@ -1,5 +1,5 @@
 // Network-first: when online you ALWAYS get the newest files; offline falls back to the saved copy.
-const VERSION = 'v12';
+const VERSION = 'v13';
 const CACHE = 'growth-' + VERSION;
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'onboarding.js', 'cloud.js', 'journal.js', 'journal.css', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
